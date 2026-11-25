@@ -1415,6 +1415,19 @@
     ],
     "regras": [
       {
+        "tipo": "12",
+        "nome": "Baixa por Acordo",
+        "analise": "Baixa de acordo do IAGE (código principal MS-IAGE): não contabiliza na baixa. Confirmado pela Raquel em 24/11/2026.",
+        "acao": "Não parametrizar (acordo IAGE)",
+        "condicao": {
+          "campo": "PRINCIP_COD_LANC",
+          "operador": "em",
+          "valores": [
+            "MS-IAGE"
+          ]
+        }
+      },
+      {
         "tipo": "18",
         "nome": "Baixa por Desconto",
         "analise": "Desconto de pagamento antecipado em cobrança de adiantamento (ADIANTAMENTO = S): o Lyceum lança em conta base não contábil e não sobe para o Protheus na baixa.",
