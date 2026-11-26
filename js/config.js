@@ -1415,6 +1415,20 @@
     ],
     "regras": [
       {
+        "tipo": "54",
+        "nome": "Cobranca de Encargo",
+        "analise": "Encargo de acréscimo ou outros na baixa: não contabiliza, justifica igual multa e juros. Confirmado pela Raquel em 25/11/2026.",
+        "acao": "Não parametrizar (acréscimo e outros)",
+        "condicao": {
+          "campo": "TIPO_ENCARGO",
+          "operador": "em",
+          "valores": [
+            "ACRÉSCIMO",
+            "OUTROS"
+          ]
+        }
+      },
+      {
         "tipo": "12",
         "nome": "Baixa por Acordo",
         "analise": "Baixa de acordo do IAGE (código principal MS-IAGE): não contabiliza na baixa. Confirmado pela Raquel em 24/11/2026.",
