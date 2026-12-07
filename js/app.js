@@ -42,12 +42,15 @@
 
   const state = {
     rota: 'inicio',
-    f1: { rotina: 'Faturamento', competencia: mesAnterior(), reports: {}, res: null, filtro: 'todas', filial: '', dia: '', busca: '', decisoes: {}, aval: {}, fluxo: fluxoNovo(), envPor: 'Master Project', envObs: '', valPor: 'Raquel', valObs: '', valCheck: false, sel: '', avalFiltro: 'todos', avalBusca: '' },
+    f1: { rotina: 'Faturamento', competencia: mesAnterior(), reports: {}, res: null, filtro: 'todas', filial: '', dia: '', busca: '', decisoes: {}, aval: {}, fluxo: fluxoNovo(), envPor: 'Master Project', envObs: '', valPor: 'Raquel', valObs: '', valCheck: false, sel: '', avalFiltro: 'todos', avalBusca: '', selec: new Set(), op: '', loteDec: '', loteObs: '' },
     f2: { competencia: mesAnterior(), reports: {}, res: null, unidade: '', bloco: 'SEMESTRES', aval: {}, fluxo: fluxoNovo(), envPor: 'Master Project', envObs: '', valPor: 'Raquel', valObs: '', valCheck: false, sel: '', avalFiltro: 'todos', avalBusca: '' },
-    regras: { aba: 'regras', busca: '', edit: null, ajFiltro: 'revisar', aj: { ra: '', doc: '', conta: '', valor: '', tipo: '', serie: '', motivo: '' } },
+    regras: { aba: 'regras', busca: '', rbusca: '', tipoF: '', ver: null, novaBase: null, edit: null, ajFiltro: 'revisar', aj: { ra: '', doc: '', conta: '', valor: '', tipo: '', serie: '', motivo: '' } },
     uploadAlvo: 'f1',
     usuarios: { nome: '', email: '', papel: 'ambos' },
     filaVer: 'minha',
+    f3aba: 'visao',
+    hist: { f: 'todos', frente: '', busca: '', ver: null },
+    usrFiltro: { f: 'todos', papel: '', busca: '', ver: '' },
   };
 
   let tCfg = null;
@@ -119,7 +122,7 @@
     if (c.aprovador_previsto) s.valPor = c.aprovador_previsto;
     if (!mesma) {
       s.sel = ''; s.avalBusca = ''; s.avalFiltro = c.status === 'em_aprovacao' && contagemAval(fr).nao ? 'nao' : 'todos';
-      if (fr === 'f1') { s.filtro = 'todas'; s.filial = ''; s.dia = ''; s.busca = ''; }
+      if (fr === 'f1') { s.filtro = 'todas'; s.filial = ''; s.dia = ''; s.busca = ''; s.selec = new Set(); s.op = ''; }
       if (fr === 'f2' && s.res && s.res.unidades && s.res.unidades[0]) { s.unidade = s.res.unidades[0].unidade; s.bloco = 'SEMESTRES'; }
     }
     Object.entries(c.arquivos || {}).forEach(([t, m]) => { if (!s.reports[t] || !s.reports[t].rows) s.reports[t] = m; });
@@ -147,7 +150,7 @@
     const box = document.getElementById('userbox'); if (!box) return;
     const PAP = { admin: 'administradora', executora: 'executora', aprovadora: 'aprovadora', ambos: 'executa e aprova' };
     const ini = R.me.nome.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0].toUpperCase()).join('');
-    box.innerHTML = `<div class="me"><span class="av" aria-hidden="true">${esc(ini)}</span><span class="me-tx"><b>${esc(R.me.nome)}</b><small>${PAP[R.me.papel] || ''}</small></span></div><div class="me-links"><a href="#senha">Trocar senha</a><a href="#" data-sair>Sair</a></div><div class="foot">Master Project · versão 1.8.0</div>`;
+    box.innerHTML = `<div class="me"><span class="av" aria-hidden="true">${esc(ini)}</span><span class="me-tx"><b>${esc(R.me.nome)}</b><small>${PAP[R.me.papel] || ''}</small></span></div><div class="me-links"><a href="#senha">Trocar senha</a><a href="#" data-sair>Sair</a></div><div class="foot">Master Project · versão 1.9.0</div>`;
     box.querySelector('[data-sair]').addEventListener('click', (e) => { e.preventDefault(); salvarPendentes().finally(R.sair); });
     if (R.me.papel === 'admin') document.getElementById('navUsuarios').classList.remove('hidden');
   }
@@ -202,6 +205,12 @@
   // ---------- componentes ----------
   const pill = (cls, txt) => `<span class="pill ${cls}">${esc(txt)}</span>`;
   const kpi = (l, v, s, cls = '') => `<div class="kpi ${cls}"><div class="l">${esc(l)}</div><div class="v">${v}</div>${s ? `<div class="s">${s}</div>` : ''}</div>`;
+  // Indicador clicável: filtra a lista logo abaixo.
+  const kcBtn = (l, v, sub, attrs, on, cls = '') => `<button type="button" class="kc click ${on ? 'on' : ''}" ${attrs} aria-pressed="${on ? 'true' : 'false'}"><span class="l">${esc(l)}</span><span class="v ${cls}">${v}</span>${sub ? `<span class="s">${sub}</span>` : ''}</button>`;
+  // Painel de detalhe à direita (título e subtítulo já escapados por quem chama o subtítulo).
+  const painel = (id, titulo, sub, corpo, rodape, fechar) => `<aside class="drawer" id="${id}" role="dialog" aria-label="${esc(titulo)}"><div class="dw-head"><div class="dw-tt"><b>${esc(titulo)}</b>${sub ? `<small>${sub}</small>` : ''}</div><button type="button" class="dw-x" data-action="${fechar}" aria-label="Fechar o painel">×</button></div><div class="dw-body">${corpo}</div>${rodape ? `<div class="dw-foot">${rodape}</div>` : ''}</aside>`;
+  const dl = (campos) => `<dl class="av-dl">${campos.map(([k, v, hl]) => `<div class="${hl ? 'hl' : ''}"><dt>${esc(k)}</dt><dd>${esc(v == null || v === '' ? '-' : v)}</dd></div>`).join('')}</dl>`;
+  const DECISOES = ['Reprocessar', 'Justificar', 'Criar regra', 'Abrir chamado'];
   const cabecalho = (kicker, titulo, texto, direita = '') => `<div class="page-head"><div><div class="kicker">${esc(kicker)}</div><h1>${esc(titulo)}</h1>${texto ? `<p>${texto}</p>` : ''}</div>${direita}</div>`;
   const iconeUpload = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 15V4m0 0L7.5 8.5M12 4l4.5 4.5"/><path d="M4 15v4h16v-4"/></svg>';
 
@@ -271,8 +280,9 @@
   function vInicio() {
     const fila = itensFila(), hist = historico();
     fila.forEach((q) => { q.minha = (q.papel === 'aprov' && podeAprovar(state[q.k])) || (q.papel === 'exec' && podeExecutar()); });
-    const minhas = fila.filter((q) => q.minha), ver = state.filaVer === 'tudo' ? 'tudo' : 'minha';
-    const vis = ver === 'tudo' ? fila : minhas;
+    const minhas = fila.filter((q) => q.minha), ver = ['tudo', 'exec', 'aprov'].includes(state.filaVer) ? state.filaVer : 'minha';
+    const vis = ver === 'tudo' ? fila : ver === 'exec' ? fila.filter((q) => q.papel === 'exec') : ver === 'aprov' ? fila.filter((q) => q.papel === 'aprov') : minhas;
+    const comAprov = fila.filter((q) => q.papel === 'aprov').length;
     const nome = R.ativo ? R.me.nome.split(/\s+/)[0] : '';
     const hr = new Date().getHours(), saud = hr < 12 ? 'Bom dia' : hr < 18 ? 'Boa tarde' : 'Boa noite';
     const mes = new Date().toLocaleDateString('pt-BR', { month: '2-digit', year: 'numeric' });
@@ -283,15 +293,15 @@
     const sub = minhas.length ? `${minhas.length === 1 ? 'Uma etapa espera' : int(minhas.length) + ' etapas esperam'} por você.` : 'Nada esperando por você agora.';
     const barra = (q) => (q.prog ? `<div class="prog"><div class="bar"><i style="width:${q.prog[1] ? ((q.prog[0] - q.prog[2]) / q.prog[1]) * 100 : 0}%"></i><i class="n" style="width:${q.prog[1] ? (q.prog[2] / q.prog[1]) * 100 : 0}%"></i></div><span>${int(q.prog[0])} de ${int(q.prog[1])}</span></div>` : '<span class="muted">-</span>');
     const ponto = (st) => (st === 'Aprovado' ? 'ok' : 'bad');
-    return `<div class="hello"><div><h1>${saud}${nome ? ', ' + esc(nome) : ''}</h1><p>${sub}${devolvidas ? ` ${devolvidas === 1 ? 'Uma conferência voltou' : devolvidas + ' conferências voltaram'} para ajuste.` : ' Nenhuma devolução em aberto.'}</p></div>
+    return `<div class="hello"><div><h1>${saud}${nome ? ', ' + esc(nome) : ''}</h1><p>${sub}${devolvidas ? ` ${devolvidas === 1 ? 'Uma conferência voltou' : devolvidas + ' conferências voltaram'} para ajuste.` : ' Nenhuma devolução em aberto.'} Próximo fechamento: ${proxFechamento()} (Faturamento, 1º dia útil).</p></div>
         ${primeiro ? `<a class="btn" href="#${primeiro.rota}">${esc(primeiro.acao)}: ${esc(primeiro.nome)} <span aria-hidden="true">→</span></a>` : ''}</div>
       <div class="kcards">
-        <div class="kc"><span class="l">Sua vez</span><span class="v vez">${int(minhas.length)}</span><span class="s">${primeiro ? esc(primeiro.nome) : 'nada pendente'}</span></div>
-        <div class="kc"><span class="l">Com a executora</span><span class="v">${int(comExec)}</span><span class="s">subir, conferir ou ajustar</span></div>
-        <div class="kc"><span class="l">Aprovadas no mês</span><span class="v ok">${int(aprovMes)}</span><span class="s">${devMes ? int(devMes) + ' devolução(ões) no mês' : 'nenhuma devolução no mês'}</span></div>
-        <div class="kc"><span class="l">Próximo fechamento</span><span class="v">${proxFechamento()}</span><span class="s">Faturamento · 1º dia útil</span></div>
+        ${kcBtn('Sua vez', int(minhas.length), primeiro ? esc(primeiro.nome) : 'nada pendente', 'data-action="fila-ver" data-v="minha"', ver === 'minha', 'vez')}
+        ${kcBtn('Com a executora', int(comExec), 'subir, conferir ou ajustar', 'data-action="fila-ver" data-v="exec"', ver === 'exec')}
+        ${kcBtn('Com a aprovadora', int(comAprov), 'aval e decisão', 'data-action="fila-ver" data-v="aprov"', ver === 'aprov')}
+        ${kcBtn('Aprovadas no mês', int(aprovMes), devMes ? int(devMes) + ' devolução(ões) no mês' : 'nenhuma devolução no mês', 'data-action="hist-ir" data-v="Aprovado"', false, 'ok')}
       </div>
-      <section class="card flush"><div class="card-head"><h2>Em andamento</h2><div class="btns">${R.ativo ? '<button type="button" class="btn ghost sm" data-action="sync">Atualizar</button>' : ''}<div class="seg" role="group" aria-label="Filtrar a fila"><button type="button" data-action="fila-ver" data-v="minha" class="${ver === 'minha' ? 'on' : ''}">Minha vez · ${int(minhas.length)}</button><button type="button" data-action="fila-ver" data-v="tudo" class="${ver === 'tudo' ? 'on' : ''}">Todas · ${int(fila.length)}</button></div></div></div>
+      <section class="card flush"><div class="card-head"><h2>Em andamento</h2><div class="btns">${R.ativo ? '<button type="button" class="btn ghost sm" data-action="sync">Atualizar</button>' : ''}<div class="seg" role="group" aria-label="Filtrar a fila"><button type="button" data-action="fila-ver" data-v="minha" class="${ver === 'minha' ? 'on' : ''}">Minha vez · ${int(minhas.length)}</button><button type="button" data-action="fila-ver" data-v="tudo" class="${ver === 'tudo' ? 'on' : ''}">Todas · ${int(fila.length)}</button>${ver === 'exec' || ver === 'aprov' ? `<button type="button" class="on">${ver === 'exec' ? 'Com a executora' : 'Com a aprovadora'} · ${int(vis.length)}</button>` : ''}</div></div></div>
         ${vis.length ? `<div class="tbl-wrap bare"><table class="fila"><thead><tr><th>Frente</th><th>Situação</th><th>Com quem</th><th>Progresso do aval</th><th>Próximo passo</th><th></th></tr></thead><tbody>${vis.map((q) => `<tr><td class="fr">${esc(q.nome)}<small>${esc(q.n)} · ${esc(q.det)}</small></td><td>${q.minha && q.papel !== 'fim' ? pill('warn', 'Sua vez') : q.tag}</td><td>${esc(q.quem)}${q.desde !== '-' ? `<small class="muted" style="display:block">desde ${esc(q.desde)}</small>` : ''}</td><td>${barra(q)}</td><td class="nx">${esc(q.prox)}</td><td class="num"><a class="btn ${q.minha && q.papel !== 'fim' ? '' : 'ghost'} sm" href="#${q.rota}">${esc(q.acao)}</a></td></tr>`).join('')}</tbody></table></div>` : `<div class="empty">Nada esperando por você agora. <button type="button" class="btn ghost sm" data-action="fila-ver" data-v="tudo">Ver todas</button></div>`}
       </section>
       <div class="duas">
@@ -439,13 +449,20 @@
   function vGuia() {
     const voce = R.ativo ? `<p class="small muted" style="margin-top:6px">Você entrou como <b>${esc(NOME_PAPEL[papel()] || '')}</b>.</p>` : '';
     const etapa = (n, t, quem, itens) => `<li class="g-etapa"><span class="g-n">${n}</span><div><h3>${t}</h3><p class="small muted">${quem}</p><ul>${itens.map((x) => `<li>${x}</li>`).join('')}</ul></div></li>`;
-    return cabecalho('Ajuda', 'Como funciona o portal', 'O mesmo fluxo vale para as duas frentes: quem executa sobe e confere, quem aprova dá o aval item a item, e só depois da aprovação sai o resultado final.') + voce +
+    return cabecalho('Ajuda', 'Como funciona o portal', 'Quem executa sobe e confere, quem aprova dá o aval item a item, e só depois da aprovação sai o resultado final.') + voce +
       `<div class="card"><div class="card-head"><h2>As quatro etapas</h2></div><ol class="g-etapas">
         ${etapa(1, 'Envio dos arquivos', 'Executora', ['Frente 1 (Conferência da Integração): rotina Faturamento no 1º dia útil e Baixas no 4º dia útil. Relatório de Integração do Protheus, Movimentação Contábil do Lyceum e Razão do Protheus.', 'Frente 2 (Resumo de Tópicos): mensal. Razão do Protheus (contas de resultado) e Base de Alunos do BI, que pode ser a exportação direta do BI, sem tratar. O portal usa os ativos (ATIVOS_HOJE), o tipo de aluno e a unidade (Medicina na unidade MED, os demais cursos na EXMED/ODON). A lista de alunos do Lyceum é opcional.', 'Os arquivos são lidos no computador de quem sobe e não vão para o servidor. Só o resultado da conferência fica guardado no portal.'])}
-        ${etapa(2, 'Conferência', 'Executora', ['O portal cruza as bases e organiza o resultado em cinco abas: Visão geral, a área de trabalho (Pendências na Frente 1, Check e exceções na Frente 2), Regras aplicadas, Aprovação e Relatórios.', 'A barra de andamento, logo abaixo das abas, fica sempre visível: mostra quanto falta e tem o botão de envio.', 'Na Frente 1, a executora registra uma decisão para cada pendência: Reprocessar, Justificar, Criar regra ou Abrir chamado. Tudo é salvo sozinho.', 'Pela barra de andamento ou na aba "Aprovação", ela escolhe a aprovadora e clica em "Enviar para aprovação". Dá para enviar sem todas as decisões: o portal avisa quantas faltam.'])}
+        ${etapa(2, 'Conferência', 'Executora', ['O portal cruza as bases e organiza o resultado em cinco abas: Visão geral, a área de trabalho (Pendências na Frente 1, Check e exceções na Frente 2), Regras aplicadas, Aprovação e Relatórios.', 'A barra de andamento, logo abaixo das abas, fica sempre visível: mostra quanto falta e tem o botão de envio.', 'Na Frente 1, a executora registra uma decisão para cada pendência: Reprocessar, Justificar, Criar regra ou Abrir chamado. Dá para marcar várias e decidir em lote, e clicar na linha abre o painel da operação. Tudo é salvo sozinho.', 'Pela barra de andamento ou na aba "Aprovação", ela escolhe a aprovadora e clica em "Enviar para aprovação". Dá para enviar sem todas as decisões: o portal avisa quantas faltam.'])}
         ${etapa(3, 'Aprovação', 'Aprovadora (Raquel)', ['A conferência aparece na fila de trabalho dela, com o painel "Aval da aprovadora" na aba "Aprovação" da frente.', 'Ela avalia cada item: De acordo ou Não de acordo, com observação. Atalhos: A, N e as setas.', 'Para aprovar, todos os itens precisam estar de acordo e ela marca a confirmação de que revisou. Se algo estiver errado, ela devolve: a conferência volta para a executora com os itens e as observações.'])}
         ${etapa(4, 'Resultado final', 'Todas as pessoas', ['Depois da aprovação, a aba "Relatórios" libera o relatório final em HTML (com o carimbo da aprovação, o trâmite e o aval item a item) e o Excel.', 'O relatório fica no "Histórico de aprovações" e pode ser reaberto por qualquer pessoa do portal.'])}
       </ol></div>
+      <div class="card"><div class="card-head"><h2>As cinco abas de cada frente</h2></div><div class="g-abas">
+        <div><b>Visão geral</b><span>Indicadores e o resumo do mês. Na Frente 1, a matriz unidade x dia.</span></div>
+        <div><b>Pendências ou Check</b><span>A área de trabalho: decisões (uma a uma ou em lote) e o painel da operação ao lado.</span></div>
+        <div><b>Regras aplicadas</b><span>O que o portal resolveu sozinho e o que ficou sem regra.</span></div>
+        <div><b>Aprovação</b><span>Envio, aval item a item, decisão final e o trâmite em linha do tempo.</span></div>
+        <div><b>Relatórios</b><span>Relatório final e Excel, liberados depois da aprovação, e os arquivos de entrada.</span></div>
+      </div><p class="small muted" style="margin-top:12px">A barra de andamento, logo abaixo das abas, fica sempre visível: mostra quanto falta e tem o botão do próximo passo.</p></div>
       <div class="grid f" style="margin-bottom:16px">
         <div class="card" style="margin:0"><div class="card-head"><h2>Executora</h2></div><ul class="g-lista"><li>Sobe os relatórios e processa</li><li>Registra as decisões das pendências</li><li>Envia e reenvia para aprovação</li><li>Ajusta as regras e os parâmetros</li><li>Baixa o resultado final</li></ul></div>
         <div class="card" style="margin:0"><div class="card-head"><h2>Aprovadora</h2></div><ul class="g-lista"><li>Dá o aval em cada item</li><li>Aprova ou devolve para ajuste</li><li>Consulta regras e histórico</li><li>Baixa o resultado final</li></ul></div>
@@ -515,13 +532,13 @@
       ${matriz(r)}
       </div>`;
       if (r.semOrigem.length) {
-        html += `<div class="card"><details class="box" style="margin:0;border:0;padding:0"><summary>Integrado no Protheus sem origem na movimentação do Lyceum (${int(r.semOrigem.length)}) · informativo</summary>
-        <div class="tbl-wrap tbl-scroll"><table><thead><tr><th>Filial</th><th>Dia</th><th>ID operação</th><th>Tipo</th><th class="num">Valor</th><th>Histórico</th></tr></thead><tbody>${r.semOrigem.slice(0, 300).map((x) => `<tr><td>${esc(x.filial)}</td><td>${esc(dataBR(x.dia))}</td><td class="mono">${esc(x.idOp)}</td><td>${esc(x.tipoOp)} · ${esc(x.descTipoOp)}</td><td class="num">${brl(x.valor)}</td><td class="small">${esc(x.historico)}</td></tr>`).join('')}</tbody></table></div></details></div>`;
+        html += `<div class="card"><div class="box aberto"><div class="box-t">Integrado no Protheus sem origem na movimentação do Lyceum (${int(r.semOrigem.length)}) · informativo</div>
+        <div class="tbl-wrap tbl-scroll"><table><thead><tr><th>Filial</th><th>Dia</th><th>ID operação</th><th>Tipo</th><th class="num">Valor</th><th>Histórico</th></tr></thead><tbody>${r.semOrigem.slice(0, 300).map((x) => `<tr><td>${esc(x.filial)}</td><td>${esc(dataBR(x.dia))}</td><td class="mono">${esc(x.idOp)}</td><td>${esc(x.tipoOp)} · ${esc(x.descTipoOp)}</td><td class="num">${brl(x.valor)}</td><td class="small">${esc(x.historico)}</td></tr>`).join('')}</tbody></table></div></div></div>`;
       }
       return html;
     }
 
-    if (aba === 'pend') return html + cardPendencias(r);
+    if (aba === 'pend') return html + cardPendencias(r) + painelOp(r);
 
     // Regras aplicadas: a pré-análise (tipos sem regra) e as justificadas automaticamente.
     if (aba === 'regras') {
@@ -573,8 +590,8 @@
     const chips = [['todas', 'Todas', k.pendentes], ['nao_integrado', 'Não integrou', k.nao_integrado], ['nao_contabilizado', 'Fora do razão', k.nao_contabilizado], ['erro', 'Erro', k.erro], ['sem_dec', 'Sem decisão', r.pendencias.length - com], ['com_dec', 'Com decisão', com]];
     return chips.map(([v, t, n]) => `<button type="button" class="chip ${s.filtro === v ? 'on' : ''} ${v === 'sem_dec' ? 'chip-dec' : ''}" data-action="f1-filtro" data-v="${v}">${esc(t)} · ${int(n)}</button>`).join('');
   }
-  function cardPendencias(r) {
-    const s = state.f1, S = FAT.conferencia.STATUS;
+  function listaPend(r) {
+    const s = state.f1;
     let lista = r.pendencias;
     if (s.filtro === 'sem_dec') lista = lista.filter((p) => !temDecisao(p));
     else if (s.filtro === 'com_dec') lista = lista.filter(temDecisao);
@@ -582,6 +599,26 @@
     if (s.filial) lista = lista.filter((p) => p.filial === s.filial);
     if (s.dia) lista = lista.filter((p) => p.dia === s.dia);
     if (s.busca) { const b = s.busca.toLowerCase(); lista = lista.filter((p) => [p.idOp, p.cobranca, p.aluno, p.nomeTipoOp, p.tipoOp, p.principCodLanc].join(' ').toLowerCase().includes(b)); }
+    return lista;
+  }
+  // Barra da decisão em lote: aparece quando há pendência selecionada.
+  function loteInner() {
+    const s = state.f1, n = s.selec.size;
+    if (!n) return '';
+    return `<b>${int(n)} selecionada(s)</b><label class="lote-fld">Decisão<select data-bind="f1.loteDec" aria-label="Decisão para as selecionadas"><option value="">Escolha...</option>${DECISOES.map((o) => `<option ${s.loteDec === o ? 'selected' : ''}>${o}</option>`).join('')}</select></label>
+      <input type="text" data-bind="f1.loteObs" value="${esc(s.loteObs)}" placeholder="Observação (opcional, vale para todas)" aria-label="Observação para as selecionadas">
+      <button type="button" class="btn sm" data-action="f1-lote-aplicar">Aplicar</button><button type="button" class="btn ghost sm" data-action="f1-lote-limpar">Limpar seleção</button>`;
+  }
+  function atualizaLote() {
+    const el = document.getElementById('lote-f1'); if (!el) return;
+    el.innerHTML = loteInner(); el.classList.toggle('on', state.f1.selec.size > 0);
+    const all = document.querySelector('input[data-selall]');
+    if (all && state.f1.res) { const l = listaPend(state.f1.res); all.checked = l.length > 0 && l.every((p) => state.f1.selec.has(p.idOp)); }
+  }
+  function cardPendencias(r) {
+    const s = state.f1, S = FAT.conferencia.STATUS;
+    const lista = listaPend(r), dec = podeDecidir(s), sel = s.selec;
+    const todasSel = lista.length > 0 && lista.every((p) => sel.has(p.idOp));
     const LIM = 300;
     return `<div class="card" id="sec-pend"><div class="card-head"><h2>Pendências</h2>${s.filial || s.dia ? `<span class="small muted">Filtrado em ${s.filial ? esc(nomeFilial(s.filial)) : 'todas as unidades'}${s.dia ? ' · ' + esc(dataBR(s.dia)) : ''}</span>` : ''}</div>` +
       (r.pendencias.length ? `
@@ -591,18 +628,38 @@
         <label class="fld">Dia<select data-bind="f1.dia"><option value="">Todos</option>${r.matriz.dias.map((d) => `<option value="${esc(d)}" ${s.dia === d ? 'selected' : ''}>${esc(dataBR(d))}</option>`).join('')}</select></label>
         <label class="fld" style="flex:1;min-width:200px">Buscar<input type="search" data-bind="f1.busca" value="${esc(s.busca)}" placeholder="ID, cobrança, aluno, tipo..."></label>
       </div>
-      <div class="tbl-wrap tbl-scroll"><table><thead><tr>${avalHead(s)}<th>Situação</th><th>Unidade</th><th>Dia</th><th>ID operação</th><th>Tipo de operação</th><th class="num">Valor</th><th>Decisão</th><th>Observação</th><th>Cobrança</th><th>PRINCIP_COD_LANC</th></tr></thead><tbody>
-      ${lista.slice(0, LIM).map((p) => { const d = s.decisoes[p.idOp] || {}; return `<tr class="${classeAval('f1', 'p:' + p.idOp)}" data-pend="${esc(p.idOp)}">${avalCells('f1', 'p:' + p.idOp)}
+      <p class="small muted" style="margin-bottom:8px">${dec ? 'Marque a caixa da primeira coluna para decidir em lote. ' : ''}Clique na linha para ver a operação no painel ao lado.</p>
+      <div class="tbl-wrap tbl-scroll"><table><thead><tr><th class="ck">${dec ? `<input type="checkbox" data-selall="1" ${todasSel ? 'checked' : ''} title="Selecionar todas do filtro" aria-label="Selecionar as ${int(lista.length)} pendências do filtro">` : ''}</th>${avalHead(s)}<th>Situação</th><th>Unidade</th><th>Dia</th><th>ID operação</th><th>Tipo de operação</th><th class="num">Valor</th><th>Decisão</th><th>Observação</th><th>Cobrança</th><th>PRINCIP_COD_LANC</th></tr></thead><tbody>
+      ${lista.slice(0, LIM).map((p) => { const d = s.decisoes[p.idOp] || {}, on = sel.has(p.idOp); return `<tr class="clic ${classeAval('f1', 'p:' + p.idOp)} ${s.op === p.idOp ? 'op-on' : ''} ${on ? 'sel' : ''}" data-action="f1-op" data-id="${esc(p.idOp)}" data-pend="${esc(p.idOp)}"><td class="ck">${dec ? `<input type="checkbox" data-selop="${esc(p.idOp)}" ${on ? 'checked' : ''} aria-label="Selecionar a operação ${esc(p.idOp)}">` : ''}</td>${avalCells('f1', 'p:' + p.idOp)}
         <td>${pill(p.status === 'erro' ? 'bad' : p.status === 'nao_contabilizado' ? 'warn' : 'bad', S[p.status])}</td>
         <td>${esc(p.filial)}</td><td>${esc(dataBR(p.dia))}</td><td class="mono">${esc(p.idOp)}</td>
         <td>${esc(p.tipoOp)} · ${esc(p.nomeTipoOp)}${p.msgErro ? `<div class="small" style="color:var(--bad)">${esc(p.msgErro)}</div>` : ''}</td>
         <td class="num">${brl(p.valor)}</td>
-        <td><select data-dec="${esc(p.idOp)}" ${podeDecidir(s) ? '' : 'disabled'} aria-label="Decisão da operação ${esc(p.idOp)}"><option value="">-</option>${['Reprocessar', 'Justificar', 'Criar regra', 'Abrir chamado'].map((o) => `<option ${d.decisao === o ? 'selected' : ''}>${o}</option>`).join('')}</select></td>
-        <td><input type="text" data-obs="${esc(p.idOp)}" ${podeDecidir(s) ? '' : 'disabled'} value="${esc(d.obs || '')}" aria-label="Observação da operação ${esc(p.idOp)}" style="min-width:160px"></td><td class="mono">${esc(p.cobranca)}</td><td class="small">${esc(p.principCodLanc)}</td></tr>`; }).join('')}
+        <td><select data-dec="${esc(p.idOp)}" ${dec ? '' : 'disabled'} aria-label="Decisão da operação ${esc(p.idOp)}"><option value="">-</option>${DECISOES.map((o) => `<option ${d.decisao === o ? 'selected' : ''}>${o}</option>`).join('')}</select></td>
+        <td><input type="text" data-obs="${esc(p.idOp)}" ${dec ? '' : 'disabled'} value="${esc(d.obs || '')}" aria-label="Observação da operação ${esc(p.idOp)}" style="min-width:160px"></td><td class="mono">${esc(p.cobranca)}</td><td class="small">${esc(p.principCodLanc)}</td></tr>`; }).join('')}
       </tbody></table></div>
-      <p class="small muted" style="margin-top:8px">${lista.length > LIM ? `Mostrando ${LIM} de ${int(lista.length)}. A exportação traz todas.` : `${int(lista.length)} pendência(s) no filtro.`}</p>
-      <details class="box"><summary>Resumo por tipo de operação</summary><div class="tbl-wrap"><table><thead><tr><th>Situação</th><th>Tipo</th><th class="num">Qtd</th><th class="num">Valor</th></tr></thead><tbody>${r.porTipo.map((g) => `<tr><td>${esc(S[g.status])}</td><td>${esc(g.tipoOp)} · ${esc(g.nome)}</td><td class="num">${int(g.qtd)}</td><td class="num">${brl(g.valor)}</td></tr>`).join('')}</tbody></table></div></details>`
+      <div class="lote ${dec && sel.size ? 'on' : ''}" id="lote-f1" role="region" aria-label="Decisão em lote">${dec ? loteInner() : ''}</div>
+      <p class="small muted" style="margin-top:8px">${lista.length > LIM ? `Mostrando ${LIM} de ${int(lista.length)}. A seleção de todas do filtro e a exportação trazem todas.` : `${int(lista.length)} pendência(s) no filtro.`}</p>
+      <div class="box aberto"><div class="box-t">Resumo por tipo de operação</div><div class="tbl-wrap"><table><thead><tr><th>Situação</th><th>Tipo</th><th class="num">Qtd</th><th class="num">Valor</th></tr></thead><tbody>${r.porTipo.map((g) => `<tr><td>${esc(S[g.status])}</td><td>${esc(g.tipoOp)} · ${esc(g.nome)}</td><td class="num">${int(g.qtd)}</td><td class="num">${brl(g.valor)}</td></tr>`).join('')}</tbody></table></div></div>`
         : '<div class="empty">Nenhuma pendência.</div>') + '</div>';
+  }
+  // Painel lateral da operação: os campos do aval, a decisão, a observação e a navegação no filtro.
+  function painelOp(r) {
+    const s = state.f1, S = FAT.conferencia.STATUS, p = s.op && r.pendencias.find((x) => x.idOp === s.op);
+    if (!p) return '';
+    const it = itensAval('f1').find((i) => i.key === 'p:' + p.idOp);
+    const campos = it ? it.campos.filter(([k]) => !/da executora$/.test(k)) : [];
+    const d = s.decisoes[p.idOp] || {}, ok = podeDecidir(s), a = s.aval['p:' + p.idOp];
+    const l = listaPend(r), i = l.findIndex((x) => x.idOp === p.idOp);
+    const corpo = dl(campos) + `<div class="dw-form">
+        <label class="fld">Decisão<select data-dec="${esc(p.idOp)}" ${ok ? '' : 'disabled'}><option value="">Sem decisão</option>${DECISOES.map((o) => `<option ${d.decisao === o ? 'selected' : ''}>${o}</option>`).join('')}</select></label>
+        <label class="fld">Observação<textarea data-obs="${esc(p.idOp)}" ${ok ? '' : 'disabled'} rows="3" placeholder="Opcional">${esc(d.obs || '')}</textarea></label>
+        <p class="small muted">${ok ? 'Salvo sozinho, igual à tabela.' : 'As decisões ficam travadas enquanto a conferência está com a aprovadora ou depois da aprovação.'}</p></div>` +
+      (a && a.ok ? `<div class="alert ${a.ok === 'sim' ? 'ok' : 'bad'}" style="margin-top:12px"><div><b>Aval da aprovadora: ${a.ok === 'sim' ? 'de acordo' : 'não de acordo'}</b>${esc(a.obs || '')}</div></div>` : '');
+    const rodape = `<button type="button" class="btn ghost sm" data-action="f1-op-nav" data-d="-1" ${i > 0 ? '' : 'disabled'}>Anterior</button><button type="button" class="btn ghost sm" data-action="f1-op-nav" data-d="1" ${i >= 0 && i < l.length - 1 ? '' : 'disabled'}>Próximo</button>
+      <span class="small muted">${i >= 0 ? `${int(i + 1)} de ${int(l.length)} no filtro` : 'fora do filtro'}</span>
+      <button type="button" class="btn ghost sm" data-action="f1-criar-regra" data-tipo="${esc(p.tipoOp)}" data-nome="${esc(p.nomeTipoOp)}" style="margin-left:auto">Criar regra</button>`;
+    return painel('op-f1', `${p.tipoOp} · ${p.nomeTipoOp}`, `Operação ${esc(p.idOp)} · ${esc(S[p.status])} · ${esc(brl(p.valor))}`, corpo, rodape, 'f1-op-fechar');
   }
 
   // ---------- aval da aprovadora, item a item ----------
@@ -837,9 +894,9 @@
       <div class="tbl-wrap"><table><thead><tr><th>Unidade</th><th class="num">Faturamento resumo</th><th class="num">Faturamento razão</th><th class="num">Diferença</th><th class="num">Alunos resumo</th><th class="num">Alunos BI</th><th class="num">Diferença</th></tr></thead><tbody>
       ${r.unidades.map((u) => { const c = u.check; const okF = Math.abs(c.difFaturamento) <= 0.05, okA = c.difAlunos === 0; return `<tr><td>${esc(u.unidade)}</td><td class="num">${n2(c.faturamentoResumo)}</td><td class="num">${n2(c.faturamentoRazao)}</td><td class="num" style="color:${okF ? 'var(--ok)' : 'var(--bad)'}">${n2(c.difFaturamento)}</td><td class="num">${int(c.alunosResumo)}</td><td class="num">${int(c.alunosBI)}</td><td class="num" style="color:${okA ? 'var(--ok)' : 'var(--bad)'}">${int(c.difAlunos)}</td></tr>`; }).join('')}
       </tbody></table></div>
-      <details class="box"><summary>Lançamentos sem aluno classificado (${int(ex.semAluno.length)})</summary>${ex.semAluno.length ? `<div class="tbl-wrap tbl-scroll"><table><thead><tr><th>Unidade</th><th>Conta</th><th>Tópico</th><th>RA</th><th>Data</th><th>Histórico</th><th class="num">Movimento</th></tr></thead><tbody>${ex.semAluno.slice(0, 300).map((x) => `<tr><td>${esc(x.unidade)}</td><td class="mono">${esc(x.conta)}</td><td>${esc(x.topico)}</td><td class="mono">${esc(x.ra)}</td><td>${esc(dataBR(x.data))}</td><td class="small">${esc(x.historico)}</td><td class="num">${n2(x.movimento)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Nenhum. Todos os lançamentos foram classificados pelo RA.</p>'}</details>
-      <details class="box"><summary>Lançamentos fora das unidades do resumo (${int(ex.foraUnidade.length)})</summary>${ex.foraUnidade.length ? `<div class="tbl-wrap tbl-scroll"><table><thead><tr><th>Filial</th><th>C. custo</th><th>Conta</th><th>Tópico</th><th>Data</th><th>Histórico</th><th class="num">Movimento</th></tr></thead><tbody>${ex.foraUnidade.slice(0, 300).map((x) => `<tr><td>${esc(x.filial)}</td><td>${esc(x.cc)}</td><td class="mono">${esc(x.conta)}</td><td>${esc(x.topico)}</td><td>${esc(dataBR(x.data))}</td><td class="small">${esc(x.historico)}</td><td class="num">${n2(x.movimento)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Nenhum.</p>'}</details>
-      <details class="box"><summary>Contas de receita sem tópico (${int(ex.contasSemTopico.length)}) · não entram no resumo</summary>${ex.contasSemTopico.length ? `<p class="small muted" style="margin-bottom:8px">Se alguma dessas contas deve entrar, mapeie em Regras e parâmetros &gt; Tópicos do resumo.</p><div class="tbl-wrap"><table><thead><tr><th>Conta</th><th class="num">Lançamentos</th><th class="num">Movimento</th></tr></thead><tbody>${ex.contasSemTopico.map((x) => `<tr><td class="mono">${esc(x.conta)}</td><td class="num">${int(x.qtd)}</td><td class="num">${n2(x.movimento)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Nenhuma.</p>'}</details>
+      <div class="box aberto"><div class="box-t">Lançamentos sem aluno classificado (${int(ex.semAluno.length)})</div>${ex.semAluno.length ? `<div class="tbl-wrap tbl-scroll"><table><thead><tr><th>Unidade</th><th>Conta</th><th>Tópico</th><th>RA</th><th>Data</th><th>Histórico</th><th class="num">Movimento</th></tr></thead><tbody>${ex.semAluno.slice(0, 300).map((x) => `<tr><td>${esc(x.unidade)}</td><td class="mono">${esc(x.conta)}</td><td>${esc(x.topico)}</td><td class="mono">${esc(x.ra)}</td><td>${esc(dataBR(x.data))}</td><td class="small">${esc(x.historico)}</td><td class="num">${n2(x.movimento)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Nenhum. Todos os lançamentos foram classificados pelo RA.</p>'}</div>
+      <div class="box aberto"><div class="box-t">Lançamentos fora das unidades do resumo (${int(ex.foraUnidade.length)})</div>${ex.foraUnidade.length ? `<div class="tbl-wrap tbl-scroll"><table><thead><tr><th>Filial</th><th>C. custo</th><th>Conta</th><th>Tópico</th><th>Data</th><th>Histórico</th><th class="num">Movimento</th></tr></thead><tbody>${ex.foraUnidade.slice(0, 300).map((x) => `<tr><td>${esc(x.filial)}</td><td>${esc(x.cc)}</td><td class="mono">${esc(x.conta)}</td><td>${esc(x.topico)}</td><td>${esc(dataBR(x.data))}</td><td class="small">${esc(x.historico)}</td><td class="num">${n2(x.movimento)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Nenhum.</p>'}</div>
+      <div class="box aberto"><div class="box-t">Contas de receita sem tópico (${int(ex.contasSemTopico.length)}) · não entram no resumo</div>${ex.contasSemTopico.length ? `<p class="small muted" style="margin-bottom:8px">Se alguma dessas contas deve entrar, mapeie em Regras e parâmetros &gt; Tópicos do resumo.</p><div class="tbl-wrap"><table><thead><tr><th>Conta</th><th class="num">Lançamentos</th><th class="num">Movimento</th></tr></thead><tbody>${ex.contasSemTopico.map((x) => `<tr><td class="mono">${esc(x.conta)}</td><td class="num">${int(x.qtd)}</td><td class="num">${n2(x.movimento)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Nenhuma.</p>'}</div>
       </div>`;
 
     // Visão geral: indicadores, consolidado e o detalhe por unidade como sub-aba.
@@ -893,10 +950,13 @@
   }
 
   // ======================================================== FRENTE 3
+  const ABAS_F3 = [['visao', 'Visão geral', 'o que a frente faz'], ['lanc', 'Lançamentos manuais', 'pela chave de cobrança'], ['regras', 'Regras aplicadas', 'classificações especiais'], ['aprov', 'Aprovação', 'mesmo fluxo das frentes 1 e 2'], ['rel', 'Relatórios', 'base para o fiscal e a auditoria']];
   function vFrente3() {
-    return cabecalho('Frente 3', 'Base Consolidada de Faturamento', '', `<div>${pill('warn', 'Aguarda Lyceum v10')}</div>`) +
-      `<div class="alert warn"><div><b>Esta frente começa depois da atualização do Lyceum (v10).</b>A parte fiscal e a emissão de NF podem mudar com a nova versão. Atualizamos o cronograma quando os dados estiverem disponíveis.</div></div>
-      <div class="card"><h2 style="margin-bottom:12px">O que esta frente vai fazer</h2>
+    const aba = ABAS_F3.some(([id]) => id === state.f3aba) ? state.f3aba : 'visao';
+    const cartoes = (lista) => `<div class="f3-lista">${lista.map(([t, d]) => `<div><b>${esc(t)}</b><span>${esc(d)}</span></div>`).join('')}</div>`;
+    let corpo = '';
+    if (aba === 'visao') corpo = `<div class="alert warn"><div><b>Esta frente começa depois da atualização do Lyceum (v10).</b>A parte fiscal e a emissão de NF podem mudar com a nova versão. Atualizamos o cronograma quando os dados estiverem disponíveis.</div></div>
+      <div class="card"><div class="card-head"><h2>O que esta frente vai fazer</h2></div>
         <div class="tbl-wrap"><table><tbody>
           <tr><td style="width:36px" class="muted">1</td><td>Ler a base única (Protheus + Lyceum) já usada nas frentes 1 e 2, sem colagem de relatórios.</td></tr>
           <tr><td class="muted">2</td><td>Preencher os lançamentos manuais pela chave de cobrança: nome, nº do aluno, situação e pagante/FIES.</td></tr>
@@ -904,9 +964,26 @@
           <tr><td class="muted">4</td><td>Classificar cobrança zerada x regular para emissão de NF e consolidar a base pronta para a auditoria.</td></tr>
           <tr><td class="muted">5</td><td>Liberar a base para o fiscal (Bianca) após a aprovação da Raquel.</td></tr>
         </tbody></table></div></div>
-      <div class="card"><h2 style="margin-bottom:12px">Dependências</h2>
+      <div class="card"><div class="card-head"><h2>Dependências</h2></div>
         <p>Atualização do Lyceum para a versão 10 · Base única da Frente 2 · Definição com o fiscal sobre a vinculação cobrança x NF.</p>
         <p class="muted small" style="margin-top:8px">Time: Raquel (aprova) · Bianca (fiscal) · Master Project (execução)</p></div>`;
+    if (aba === 'lanc') corpo = `<div class="card"><div class="card-head"><h2>Lançamentos manuais</h2>${pill('mute', 'Disponível depois do Lyceum v10')}</div>
+      <p class="muted" style="margin-bottom:12px">A área de trabalho desta frente: cada lançamento manual recebe os dados do aluno pela chave de cobrança. Os filtros e o painel de detalhe seguem o mesmo padrão da aba Pendências da Frente 1.</p>
+      <div class="tbl-wrap"><table><thead><tr><th>Chave de cobrança</th><th>Aluno</th><th>Nº do aluno</th><th>Situação</th><th>Pagante ou FIES</th><th>Classificação</th><th class="num">Valor</th></tr></thead><tbody><tr><td colspan="7"><div class="empty">Os lançamentos aparecem aqui quando a base única estiver disponível.</div></td></tr></tbody></table></div></div>`;
+    if (aba === 'regras') corpo = `<div class="card"><div class="card-head"><h2>Classificações especiais</h2><a class="btn ghost sm" href="#regras">Regras e parâmetros</a></div>
+      <p class="muted" style="margin-bottom:14px">Cada classificação vai virar uma regra em Regras e parâmetros, como nas frentes 1 e 2, ajustável pelo time sem depender de desenvolvimento.</p>
+      ${cartoes([['Vestibular', 'Receitas do processo seletivo.'], ['Clínicas', 'Atendimentos das clínicas.'], ['Outras receitas', 'O que não é mensalidade.'], ['Programas de bolsas', 'Descontos e bolsas por programa.'], ['Períodos anteriores', 'Cobranças de competências passadas.'], ['Cobrança zerada x regular', 'Define o que vai para a emissão de NF.']])}</div>`;
+    if (aba === 'aprov') corpo = `<div class="card"><div class="card-head"><h2>Aprovação</h2>${pill('mute', 'Mesmo fluxo das frentes 1 e 2')}</div>
+      <ol class="tl"><li class="info"><span class="tl-pt" aria-hidden="true"></span><div><b>Master Project envia a base consolidada</b><p>Depois de preencher os lançamentos manuais e aplicar as classificações.</p></div></li>
+        <li class="info"><span class="tl-pt" aria-hidden="true"></span><div><b>Raquel dá o aval e aprova ou devolve</b><p>Item a item, como nas outras frentes. A devolução volta para ajuste com as observações.</p></div></li>
+        <li class="ok"><span class="tl-pt" aria-hidden="true"></span><div><b>Base liberada para o fiscal (Bianca)</b><p>Só depois da aprovação.</p></div></li></ol></div>`;
+    if (aba === 'rel') corpo = `<div class="card"><div class="card-head"><h2>Relatórios</h2>${pill('mute', 'Liberados após a aprovação')}</div>
+      <p class="muted" style="margin-bottom:14px">Como nas outras frentes, o resultado só sai depois da aprovação.</p>
+      ${cartoes([['Base consolidada (Excel)', 'Pronta para a auditoria.'], ['Relatório final', 'Com o carimbo da aprovação e o trâmite.'], ['Liberação para o fiscal', 'Base para a emissão de NF.']])}
+      <div class="btns" style="margin-top:14px"><button class="btn" disabled>Baixar base consolidada</button><button class="btn ghost" disabled>Abrir relatório</button></div></div>`;
+    return cabecalho('Frente 3', 'Base Consolidada de Faturamento', '', `<div>${pill('warn', 'Aguarda Lyceum v10')}</div>`) +
+      `<nav class="etapas" role="tablist" aria-label="Assuntos da frente">${ABAS_F3.map(([id, nome, sub]) => `<button type="button" role="tab" class="et ${id === aba ? 'on' : ''}" data-action="f3-aba" data-v="${id}" aria-selected="${id === aba}"><b>${esc(nome)}</b><small>${esc(sub)}</small></button>`).join('')}</nav>
+      <section class="andamento" aria-label="Andamento"><span class="pill warn">Aguardando</span><div class="and-meio"><b>Começa depois da atualização do Lyceum (v10)</b><span class="and-falta">As abas mostram o que vai existir.</span></div></section>` + corpo;
   }
 
   // ======================================================== REGRAS
@@ -924,7 +1001,9 @@
 
   function vRegras() {
     const s = state.regras;
-    const abas = [['regras', 'Regras de justificativa'], ['tipos', 'Tipos de operação'], ['filiais', 'Unidades e filiais'], ['topicos', 'Tópicos do resumo'], ['unidades', 'Unidades do resumo'], ['ajustes', 'Ajustes de aluno']];
+    const stAj = (x) => x.status || (x.ativo === false ? 'revogado' : 'ativo');
+    const aj = ajustesCfg(), rev = aj.filter((x) => stAj(x) === 'revisar').length;
+    const abas = [['regras', 'Regras de justificativa', `${int(config.regras.length)} regras`], ['tipos', 'Tipos de operação', `${int(config.tiposOperacao.length)} tipos`], ['filiais', 'Unidades e filiais', `${int(Object.keys(config.unidadeFilial).length)} unidades`], ['topicos', 'Tópicos do resumo', `${int(Object.keys(config.contaTopico).length)} contas`], ['unidades', 'Unidades do resumo', `${int(config.unidadesResumo.length)} unidades`], ['ajustes', 'Ajustes de aluno', rev ? `${int(rev)} para revisar` : `${int(aj.filter((x) => stAj(x) === 'ativo').length)} ativos`, rev]];
     let corpo = '';
     if (s.aba === 'regras') corpo = abaRegras();
     if (s.aba === 'tipos') corpo = abaTipos();
@@ -933,15 +1012,26 @@
     if (s.aba === 'unidades') corpo = abaUnidades();
     if (s.aba === 'ajustes') corpo = abaAjustes();
     return cabecalho('Gestão', 'Regras e parâmetros',
-      'O painel central das regras: o time ajusta, inclui ou exclui uma regra sem depender de desenvolvimento. As alterações valem nas próximas execuções.',
+      `O time ajusta, inclui ou exclui uma regra sem depender de desenvolvimento. ${R.ativo ? 'Vale para todo mundo na próxima conferência processada.' + (podeExecutar() ? '' : ' O seu perfil só consulta.') : 'Fica salvo neste navegador: para levar a outra máquina, exporte e importe.'}`,
       `<div class="btns"><button class="btn ghost sm" data-action="cfg-exportar">Exportar parâmetros</button>${podeExecutar() ? '<button class="btn ghost sm" data-action="cfg-importar">Importar parâmetros</button><button class="btn danger sm" data-action="cfg-reset">Restaurar padrão</button>' : ''}</div>`) +
-      `<div class="alert info"><div>${R.ativo ? 'Os parâmetros ficam no banco do portal e valem para todo mundo na próxima conferência processada.' + (podeExecutar() ? '' : ' O seu perfil só consulta.') : 'Os parâmetros ficam salvos neste navegador. Para usar os mesmos parâmetros em outra máquina, exporte o arquivo e importe lá.'}</div></div>
-      <div class="card"><div class="tabs" role="tablist">${abas.map(([v, t]) => `<button type="button" role="tab" aria-selected="${s.aba === v}" class="${s.aba === v ? 'on' : ''}" data-action="cfg-aba" data-v="${v}">${esc(t)}</button>`).join('')}</div>${roAbre(podeExecutar())}${corpo}${roFecha(podeExecutar())}</div>`;
+      `<nav class="etapas abas6 solo" role="tablist" aria-label="Parâmetros">${abas.map(([v, t, sub, alerta]) => `<button type="button" role="tab" aria-selected="${s.aba === v}" class="et ${s.aba === v ? 'on' : ''}" data-action="cfg-aba" data-v="${v}"><b>${alerta ? '<span class="et-dot" aria-hidden="true"></span>' : ''}${esc(t)}</b><small>${esc(sub)}</small></button>`).join('')}</nav>
+      ${corpo.includes('<!--topo-->') ? corpo.split('<!--topo-->')[0] : ''}${roAbre(podeExecutar())}${corpo.includes('<!--topo-->') ? corpo.split('<!--topo-->')[1] : corpo}${roFecha(podeExecutar())}${s.aba === 'regras' ? painelRegra() : ''}`;
+  }
+
+  function painelRegra() {
+    const s = state.regras, r = s.ver != null && config.regras[s.ver];
+    if (!r) return '';
+    const res = state.f1.res, rot = rotinaDoTipo(r.tipo);
+    const u = res ? res.justificados.filter((j) => j.tipoOp === String(r.tipo) && j.regraAnalise === r.analise).length : null;
+    const campos = [['Tipo de operação', r.tipo], ['Nome', r.nome], ['Rotina', rot === 'Baixa' ? 'Baixas' : rot || '-'], ['Quando justifica', quandoTexto(r.condicao)], ['Por que não sobe para o Protheus', r.analise], ['Ação', r.acao]];
+    if (u != null) campos.push(['Usada na conferência aberta', int(u) + ' operação(ões)']);
+    return painel('regra-dw', `Tipo ${r.tipo} · ${r.nome}`, esc(rot === 'Baixa' ? 'Baixas' : rot || 'Sem rotina'), dl(campos),
+      podeExecutar() ? `<button class="btn sm" data-action="regra-editar" data-i="${s.ver}">Editar</button><button class="btn danger sm" data-action="regra-excluir" data-i="${s.ver}">Excluir</button>` : '', 'regra-fechar');
   }
 
   function abaRegras() {
     const s = state.regras;
-    const e = s.edit != null ? (s.edit === -1 ? { tipo: '', nome: '', analise: '', acao: 'Não parametrizar', condicao: null } : config.regras[s.edit]) : null;
+    const e = s.edit != null ? (s.edit === -1 ? { tipo: (s.novaBase || {}).tipo || '', nome: (s.novaBase || {}).nome || '', analise: '', acao: 'Não parametrizar', condicao: null } : config.regras[s.edit]) : null;
     const c = (e && e.condicao) || {};
     const form = e ? `<div class="card" style="background:#fafbfd">
       <h3 style="margin-bottom:12px">${s.edit === -1 ? 'Nova regra' : 'Editar regra do tipo ' + esc(e.tipo)}</h3>
@@ -958,51 +1048,64 @@
       <div class="btns"><button class="btn" data-action="regra-salvar">Salvar regra</button><button class="btn ghost" data-action="regra-cancelar">Cancelar</button></div></div>` : '';
     const res = state.f1.res, filtro = s.rotinaFiltro || '';
     const usos = (r) => (res ? res.justificados.filter((j) => j.tipoOp === String(r.tipo) && j.regraAnalise === r.analise).length : null);
-    const lista = config.regras.map((r, i) => ({ r, i, rotina: rotinaDoTipo(r.tipo) })).filter((x) => !filtro || x.rotina === filtro);
+    const b = (s.rbusca || '').toLowerCase();
+    const lista = config.regras.map((r, i) => ({ r, i, rotina: rotinaDoTipo(r.tipo) })).filter((x) => (!filtro || (filtro === 'usadas' ? usos(x.r) > 0 : x.rotina === filtro)) && (!b || [x.r.tipo, x.r.nome, x.r.analise, x.r.acao].join(' ').toLowerCase().includes(b)));
     const rotinas = [...new Set(config.regras.map((r) => rotinaDoTipo(r.tipo)).filter(Boolean))];
     const comoFunciona = `<ol class="passos" style="margin-bottom:16px" aria-label="Como uma regra funciona">
         <li><b>1. O Lyceum gera a operação</b>Cada baixa ou faturamento vira uma operação na Movimentação Contábil.</li>
         <li><b>2. Ela não chegou no Protheus</b>Não aparece no relatório de Integração.</li>
         <li><b>3. O portal procura uma regra</b>Do mesmo tipo de operação, e confere a condição (se houver).</li>
         <li><b>4. Resultado</b>Achou: vira <span class="pill ok">Justificada</span>. Não achou: vira <span class="pill bad">Pendência</span>.</li></ol>`;
-    return form + comoFunciona + `<div class="btns" style="margin-bottom:12px"><button class="btn sm" data-action="regra-nova">Nova regra</button>
-        <div class="seg" role="group" aria-label="Rotina"><button type="button" data-action="regra-filtro" data-v="" class="${filtro ? '' : 'on'}">Todas · ${config.regras.length}</button>${rotinas.map((t) => `<button type="button" data-action="regra-filtro" data-v="${esc(t)}" class="${filtro === t ? 'on' : ''}">${esc(t === 'Baixa' ? 'Baixas' : t)} · ${config.regras.filter((r) => rotinaDoTipo(r.tipo) === t).length}</button>`).join('')}</div>
-        ${res ? `<span class="small muted">Coluna "Usada" conta as operações justificadas na conferência aberta (${esc(res.rotina === 'Baixa' ? 'Baixas' : 'Faturamento')} ${esc(compBR(state.f1.competencia))}).</span>` : ''}</div>
-      <div class="tbl-wrap"><table><thead><tr><th>Regra</th><th>Rotina</th><th>Por que não sobe para o Protheus</th><th>Ação</th>${res ? '<th class="num">Usada</th>' : ''}<th></th></tr></thead><tbody>
-      ${lista.map(({ r, i, rotina }) => { const u = usos(r); return `<tr><td><b>Tipo ${esc(r.tipo)} · ${esc(r.nome)}</b><div class="small muted">Justifica ${esc(quandoTexto(r.condicao))}</div></td><td class="small">${esc(rotina === 'Baixa' ? 'Baixas' : rotina || '-')}</td><td class="small">${esc(r.analise)}</td><td class="small">${esc(r.acao)}</td>${res ? `<td class="num">${u ? int(u) : '<span class="muted">0</span>'}</td>` : ''}
-        <td style="white-space:nowrap"><button class="btn ghost sm" data-action="regra-editar" data-i="${i}">Editar</button> <button class="btn danger sm" data-action="regra-excluir" data-i="${i}">Excluir</button></td></tr>`; }).join('')}
-      </tbody></table></div>`;
+    const nRot = (t) => config.regras.filter((r) => rotinaDoTipo(r.tipo) === t).length;
+    return form + `<div class="card"><div class="card-head"><h2>Como uma regra funciona</h2></div>${comoFunciona}</div>
+      <div class="kcards">
+        ${kcBtn('Regras cadastradas', int(config.regras.length), 'todas as rotinas', 'data-action="regra-rot" data-v=""', !filtro)}
+        ${rotinas.map((t) => kcBtn(t === 'Baixa' ? 'Baixas' : t, int(nRot(t)), 'regras desta rotina', `data-action="regra-rot" data-v="${esc(t)}"`, filtro === t)).join('')}
+        ${res ? kcBtn('Usadas na conferência aberta', int(config.regras.filter((r) => usos(r) > 0).length), `${esc(res.rotina === 'Baixa' ? 'Baixas' : 'Faturamento')} ${esc(compBR(state.f1.competencia))}`, 'data-action="regra-rot" data-v="usadas"', filtro === 'usadas', 'ok') : ''}
+      </div>
+      <div class="filtros"><label class="fld grow">Buscar<input type="search" data-bind="regras.rbusca" value="${esc(s.rbusca)}" placeholder="Tipo, nome, justificativa ou ação"></label><span class="conta">${int(lista.length)} de ${int(config.regras.length)} regras</span>${podeExecutar() ? '<button class="btn sm" data-action="regra-nova">Nova regra</button>' : ''}</div><!--topo-->
+      <div class="card flush"><div class="tbl-wrap bare"><table><thead><tr><th>Regra</th><th>Rotina</th><th>Por que não sobe para o Protheus</th><th>Ação</th>${res ? '<th class="num">Usada</th>' : ''}<th></th></tr></thead><tbody>
+      ${lista.map(({ r, i, rotina }) => { const u = usos(r); return `<tr class="clic ${s.ver === i ? 'op-on' : ''}" data-action="regra-ver" data-i="${i}"><td><b>Tipo ${esc(r.tipo)} · ${esc(r.nome)}</b><div class="small muted">Justifica ${esc(quandoTexto(r.condicao))}</div></td><td class="small">${esc(rotina === 'Baixa' ? 'Baixas' : rotina || '-')}</td><td class="small">${esc(r.analise)}</td><td class="small">${esc(r.acao)}</td>${res ? `<td class="num">${u ? int(u) : '<span class="muted">0</span>'}</td>` : ''}
+        <td style="white-space:nowrap"><button class="btn ghost sm" data-action="regra-editar" data-i="${i}">Editar</button> <button class="btn danger sm" data-action="regra-excluir" data-i="${i}">Excluir</button></td></tr>`; }).join('') || `<tr><td colspan="6"><div class="empty">Nenhuma regra neste filtro.</div></td></tr>`}
+      </tbody></table></div></div>`;
   }
 
   function abaTipos() {
-    const b = state.regras.busca.toLowerCase();
-    const lista = config.tiposOperacao.map((t, i) => ({ ...t, i })).filter((t) => !b || (t.codigo + ' ' + t.descricao + ' ' + t.tipo).toLowerCase().includes(b));
-    return `<div class="row" style="margin-bottom:12px"><label class="fld" style="flex:1;min-width:220px">Buscar<input type="search" data-bind="regras.busca" value="${esc(state.regras.busca)}" placeholder="Código, descrição ou classificação"></label>
-      <label class="fld">Código<input type="text" id="t-cod" style="width:100px"></label><label class="fld" style="min-width:220px">Descrição<input type="text" id="t-desc"></label>
-      <label class="fld">Classificação<select id="t-tipo"><option>Faturamento</option><option>Baixa</option><option>Não contabiliza</option></select></label><button class="btn sm" data-action="tipo-add">Adicionar</button></div>
-      <p class="small muted" style="margin-bottom:10px">A classificação define em qual rotina a operação é conferida. "Não contabiliza" fica fora da conferência.</p>
-      <div class="tbl-wrap tbl-scroll"><table><thead><tr><th>Código</th><th>Descrição</th><th>Classificação</th></tr></thead><tbody>
+    const rg = state.regras, b = rg.busca.toLowerCase(), f = rg.tipoF || '';
+    const lista = config.tiposOperacao.map((t, i) => ({ ...t, i })).filter((t) => (!f || t.tipo === f) && (!b || (t.codigo + ' ' + t.descricao + ' ' + t.tipo).toLowerCase().includes(b)));
+    const n = (t) => config.tiposOperacao.filter((x) => x.tipo === t).length;
+    return `<div class="kcards">
+        ${kcBtn('Todos os tipos', int(config.tiposOperacao.length), 'tabela de tipos de operação', 'data-action="tipo-f" data-v=""', !f)}
+        ${kcBtn('Faturamento', int(n('Faturamento')), 'conferidos no 1º dia útil', 'data-action="tipo-f" data-v="Faturamento"', f === 'Faturamento')}
+        ${kcBtn('Baixas', int(n('Baixa')), 'conferidos no 4º dia útil', 'data-action="tipo-f" data-v="Baixa"', f === 'Baixa')}
+        ${kcBtn('Não contabiliza', int(n('Não contabiliza')), 'ficam fora da conferência', 'data-action="tipo-f" data-v="Não contabiliza"', f === 'Não contabiliza')}
+      </div>
+      <div class="filtros"><label class="fld grow">Buscar<input type="search" data-bind="regras.busca" value="${esc(rg.busca)}" placeholder="Código, descrição ou classificação"></label><span class="conta">${int(lista.length)} de ${int(config.tiposOperacao.length)} tipos</span></div><!--topo-->
+      <div class="card"><div class="tbl-wrap tbl-scroll"><table><thead><tr><th>Código</th><th>Descrição</th><th>Classificação</th></tr></thead><tbody>
       ${lista.slice(0, 400).map((t) => `<tr><td class="mono">${esc(t.codigo)}</td><td>${esc(t.descricao)}</td><td><select data-tipo-i="${t.i}">${['Faturamento', 'Baixa', 'Não contabiliza'].map((o) => `<option ${t.tipo === o ? 'selected' : ''}>${o}</option>`).join('')}</select></td></tr>`).join('')}
-      </tbody></table></div><p class="small muted" style="margin-top:8px">${lista.length} de ${config.tiposOperacao.length} tipos.</p>`;
+      </tbody></table></div>
+      <p class="small muted" style="margin:8px 0 14px">A classificação define em qual rotina a operação é conferida. "Não contabiliza" fica fora da conferência.</p>
+      <div class="row"><label class="fld">Código<input type="text" id="t-cod" style="width:100px"></label><label class="fld" style="min-width:220px">Descrição<input type="text" id="t-desc"></label>
+      <label class="fld">Classificação<select id="t-tipo"><option>Faturamento</option><option>Baixa</option><option>Não contabiliza</option></select></label><button class="btn sm" data-action="tipo-add">Adicionar tipo</button></div></div>`;
   }
 
   function abaFiliais() {
     const m = Object.entries(config.unidadeFilial);
-    return `<p class="muted" style="margin-bottom:12px">Como a unidade do Lyceum se relaciona com a filial do Protheus. Usado para montar a visão por unidade e dia.</p>
+    return `<div class="card"><p class="muted" style="margin-bottom:12px">Como a unidade do Lyceum se relaciona com a filial do Protheus. Usado para montar a visão por unidade e dia.</p>
       <div class="tbl-wrap"><table><thead><tr><th>Unidade Lyceum</th><th>Filial Protheus</th><th>Nome da filial</th><th></th></tr></thead><tbody>
       ${m.map(([u, f]) => `<tr><td class="mono">${esc(u)}</td><td><input type="text" data-uf="${esc(u)}" value="${esc(f)}" style="width:110px"></td><td><input type="text" data-fn="${esc(f)}" value="${esc(config.filiais[f] || '')}"></td><td><button class="btn danger sm" data-action="uf-del" data-u="${esc(u)}">Remover</button></td></tr>`).join('')}
       </tbody></table></div>
-      <div class="row" style="margin-top:12px"><label class="fld">Unidade Lyceum<input type="text" id="uf-u" style="width:110px"></label><label class="fld">Filial Protheus<input type="text" id="uf-f" style="width:110px"></label><label class="fld">Nome<input type="text" id="uf-n"></label><button class="btn sm" data-action="uf-add">Adicionar</button></div>`;
+      <div class="row" style="margin-top:12px"><label class="fld">Unidade Lyceum<input type="text" id="uf-u" style="width:110px"></label><label class="fld">Filial Protheus<input type="text" id="uf-f" style="width:110px"></label><label class="fld">Nome<input type="text" id="uf-n"></label><button class="btn sm" data-action="uf-add">Adicionar</button></div></div>`;
   }
 
   function abaTopicos() {
     const m = Object.entries(config.contaTopico).sort();
     const opts = (sel) => config.topicos.filter((t) => t !== 'IMPOSTOS' && t !== 'PDD').map((t) => `<option ${t === sel ? 'selected' : ''}>${esc(t)}</option>`).join('');
-    return `<p class="muted" style="margin-bottom:12px">De-para da conta contábil para o tópico do resumo. Impostos e PDD são calculados pelos percentuais de cada unidade.</p>
+    return `<div class="card"><p class="muted" style="margin-bottom:12px">De-para da conta contábil para o tópico do resumo. Impostos e PDD são calculados pelos percentuais de cada unidade.</p>
       <div class="tbl-wrap"><table><thead><tr><th>Conta</th><th>Tópico</th><th></th></tr></thead><tbody>
       ${m.map(([c, t]) => `<tr><td class="mono">${esc(c)}</td><td><select data-ct="${esc(c)}">${opts(t)}</select></td><td><button class="btn danger sm" data-action="ct-del" data-c="${esc(c)}">Remover</button></td></tr>`).join('')}
       </tbody></table></div>
-      <div class="row" style="margin-top:12px"><label class="fld">Conta<input type="text" id="ct-c" style="width:160px"></label><label class="fld">Tópico<select id="ct-t">${opts('')}</select></label><button class="btn sm" data-action="ct-add">Adicionar</button></div>`;
+      <div class="row" style="margin-top:12px"><label class="fld">Conta<input type="text" id="ct-c" style="width:160px"></label><label class="fld">Tópico<select id="ct-t">${opts('')}</select></label><button class="btn sm" data-action="ct-add">Adicionar</button></div></div>`;
   }
 
   // ---------- Ajustes de aluno (semestre e tipo) ----------
@@ -1015,7 +1118,7 @@
     const vis = lista.map((x, i) => ({ ...x, i })).filter((x) => st(x) === f);
     const regra = config.regraSemestreSemAluno || 'proximo';
     const fmtAj = (x) => [x.serie ? `Semestre ${x.deSerie ? x.deSerie + 'º → ' : ''}${x.serie}º` : '', x.tipo ? `Tipo ${x.deTipo ? x.deTipo + ' → ' : ''}${x.tipo}` : ''].filter(Boolean).join(' · ');
-    return `<div class="alert info"><div><b>Duas regras para o semestre e o tipo do aluno no Resumo de Tópicos.</b>1) Automática: semestre sem aluno não fica com valor; o valor vai para o próximo semestre com aluno do mesmo tipo (sem próximo, para o anterior). 2) Ajuste manual: para casos pontuais, por lançamento ou por RA, sempre com motivo. Os dois aparecem no resumo, no aval e no relatório final.</div></div>
+    return `<div class="card"><div class="alert info"><div><b>Duas regras para o semestre e o tipo do aluno no Resumo de Tópicos.</b>1) Automática: semestre sem aluno não fica com valor; o valor vai para o próximo semestre com aluno do mesmo tipo (sem próximo, para o anterior). 2) Ajuste manual: para casos pontuais, por lançamento ou por RA, sempre com motivo. Os dois aparecem no resumo, no aval e no relatório final.</div></div>
       <div class="row" style="margin-bottom:16px">
         <label class="fld">Regra automática do semestre sem aluno<select data-cfg="regraSemestreSemAluno"><option value="proximo" ${regra === 'proximo' ? 'selected' : ''}>Ligada: vai para o próximo semestre com aluno</option><option value="desligada" ${regra === 'desligada' ? 'selected' : ''}>Desligada</option></select></label>
         <button class="btn ghost" data-action="aj-importar" type="button">Importar ajustes de uma planilha do resumo</button>
@@ -1037,7 +1140,7 @@
         <label class="fld">Tipo de aluno<select data-bind="regras.aj.tipo"><option value="">Manter</option>${['PAGANTE', 'PROUNI', 'FIES'].map((t) => `<option ${a.tipo === t ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
         <label class="fld" style="flex:1;min-width:220px">Motivo<input type="text" data-bind="regras.aj.motivo" value="${esc(a.motivo)}" placeholder="Por que o semestre ou o tipo muda"></label>
         <button class="btn" type="button" data-action="aj-salvar">Salvar ajuste</button></div>
-        <p class="small muted" style="margin-top:10px">Sem lançamento, o ajuste vale para todos os lançamentos do RA. Com lançamento, informe também conta e valor para não pegar outras linhas do mesmo documento. Vale na próxima vez que o resumo for processado.</p></aside></div>`;
+        <p class="small muted" style="margin-top:10px">Sem lançamento, o ajuste vale para todos os lançamentos do RA. Com lançamento, informe também conta e valor para não pegar outras linhas do mesmo documento. Vale na próxima vez que o resumo for processado.</p></aside></div></div>`;
   }
 
   // Lê a aba Razão de uma planilha do resumo e traz os lançamentos com tipo/semestre digitado à mão que a regra automática não explica.
@@ -1096,48 +1199,80 @@
   }
 
   function abaUnidades() {
-    return `<p class="muted" style="margin-bottom:12px">Cada unidade do resumo é uma filial com uma regra de centro de custo (${esc(config.centroCustoMedicina)} = medicina). O nome no BI liga a unidade à base de alunos.</p>
+    return `<div class="card"><p class="muted" style="margin-bottom:12px">Cada unidade do resumo é uma filial com uma regra de centro de custo (${esc(config.centroCustoMedicina)} = medicina). O nome no BI liga a unidade à base de alunos.</p>
       <div class="tbl-wrap"><table><thead><tr><th>Unidade</th><th>Filial</th><th>Centro de custo</th><th>Nome no BI</th><th class="num">ISS %</th><th class="num">PDD %</th></tr></thead><tbody>
       ${config.unidadesResumo.map((u, i) => `<tr><td>${esc(u.nome)}</td><td><input type="text" data-un="${i}" data-k="filial" value="${esc(u.filial)}" style="width:100px"></td>
         <td><select data-un="${i}" data-k="ccRegra"><option value="igual" ${u.ccRegra === 'igual' ? 'selected' : ''}>= ${esc(config.centroCustoMedicina)}</option><option value="diferente" ${u.ccRegra === 'diferente' ? 'selected' : ''}>diferente de ${esc(config.centroCustoMedicina)}</option></select></td>
         <td><input type="text" data-un="${i}" data-k="unidadeBI" value="${esc(u.unidadeBI)}"></td>
         <td class="num"><input type="number" step="0.1" data-un="${i}" data-k="iss" value="${+(u.iss * 100).toFixed(4)}" style="width:90px"></td>
         <td class="num"><input type="number" step="0.1" data-un="${i}" data-k="pdd" value="${+(u.pdd * 100).toFixed(4)}" style="width:90px"></td></tr>`).join('')}
-      </tbody></table></div>`;
+      </tbody></table></div></div>`;
   }
 
   // ======================================================== HISTÓRICO
-  function tabelaHistorico(h) {
-    return `<div class="tbl-wrap"><table><thead><tr><th>Data</th><th>Situação</th><th>Frente</th><th>Rotina</th><th>Competência</th><th>Responsável</th><th>Resultado</th><th>Parecer</th><th>Relatório</th></tr></thead><tbody>
-      ${h.map((x) => { const st = x.status || 'Aprovado'; return `<tr><td>${esc(x.em)}</td><td>${pill(st === 'Aprovado' ? 'ok' : 'bad', st)}</td><td>${esc(x.frente)}</td><td>${esc(x.rotina || '-')}</td><td>${esc(compBR(x.competencia))}</td><td>${esc(x.por)}</td><td class="small">${esc(x.resultado)}</td><td class="small">${esc(x.obs || '')}</td><td>${x.relatorioId ? `<button class="btn ghost sm" data-action="hist-abrir" data-id="${esc(x.relatorioId)}">Abrir</button>` : '-'}</td></tr>`; }).join('')}
-      </tbody></table></div>`;
-  }
+  const stHist = (x) => x.status || 'Aprovado';
   function vHistorico() {
-    const h = historico();
-    return cabecalho('Gestão', 'Histórico de aprovações', R.ativo ? 'Registro de cada aprovação e devolução feita no portal, com o relatório final de cada aprovação.' : 'Registro de cada aprovação e devolução feita neste navegador. Os relatórios finais aprovados mais recentes podem ser reabertos por aqui.',
-      h.length ? `<div class="btns"><button class="btn ghost sm" data-action="hist-export">Exportar (Excel)</button>${R.ativo ? '' : '<button class="btn danger sm" data-action="hist-limpar">Limpar histórico</button>'}</div>` : '') +
-      `<div class="card">${h.length ? tabelaHistorico(h) : '<div class="empty">Nenhuma aprovação registrada ainda.</div>'}</div>`;
+    const h = historico(), st = state.hist;
+    const head = cabecalho('Gestão', 'Histórico de aprovações', R.ativo ? 'Cada aprovação e devolução feita no portal, com o relatório final.' : 'Cada aprovação e devolução feita neste navegador, com o relatório final.',
+      h.length ? `<div class="btns"><button class="btn ghost sm" data-action="hist-export">Exportar (Excel)</button>${R.ativo ? '' : '<button class="btn danger sm" data-action="hist-limpar">Limpar histórico</button>'}</div>` : '');
+    if (!h.length) return head + '<div class="card"><div class="empty">Nenhuma aprovação registrada ainda.</div></div>';
+    const frentes = [...new Set(h.map((x) => x.frente).filter(Boolean))];
+    const b = (st.busca || '').toLowerCase();
+    const vis = h.map((x, i) => ({ x, i })).filter(({ x }) => (st.f === 'todos' || (st.f === 'rel' ? x.relatorioId : stHist(x) === st.f)) && (!st.frente || x.frente === st.frente) && (!b || [x.por, x.obs, x.resultado, x.frente, x.rotina, compBR(x.competencia), x.em].join(' ').toLowerCase().includes(b)));
+    const n = (f) => h.filter(f).length;
+    const sel = st.ver != null ? h[st.ver] : null;
+    return head + `<div class="kcards">
+        ${kcBtn('Registros', int(h.length), 'aprovações e devoluções', 'data-action="hist-f" data-v="todos"', st.f === 'todos')}
+        ${kcBtn('Aprovadas', int(n((x) => stHist(x) === 'Aprovado')), 'com o relatório final liberado', 'data-action="hist-f" data-v="Aprovado"', st.f === 'Aprovado', 'ok')}
+        ${kcBtn('Devolvidas', int(n((x) => stHist(x) === 'Devolvido')), 'voltaram para ajuste', 'data-action="hist-f" data-v="Devolvido"', st.f === 'Devolvido', 'bad')}
+        ${kcBtn('Com relatório guardado', int(n((x) => x.relatorioId)), 'dá para reabrir', 'data-action="hist-f" data-v="rel"', st.f === 'rel')}
+      </div>
+      <div class="filtros"><label class="fld">Frente<select data-bind="hist.frente"><option value="">Todas</option>${frentes.map((f) => `<option ${st.frente === f ? 'selected' : ''}>${esc(f)}</option>`).join('')}</select></label>
+        <label class="fld grow">Buscar<input type="search" data-bind="hist.busca" value="${esc(st.busca)}" placeholder="Responsável, parecer, competência..."></label><span class="conta">${int(vis.length)} de ${int(h.length)} registros</span></div>
+      <div class="card flush"><div class="tbl-wrap bare"><table><thead><tr><th>Data</th><th>Situação</th><th>Frente</th><th>Rotina</th><th>Competência</th><th>Responsável</th><th>Resultado</th><th>Relatório</th></tr></thead><tbody>
+      ${vis.map(({ x, i }) => `<tr class="clic ${st.ver === i ? 'op-on' : ''}" data-action="hist-ver" data-i="${i}"><td>${esc(x.em)}</td><td>${pill(stHist(x) === 'Aprovado' ? 'ok' : 'bad', stHist(x))}</td><td>${esc(x.frente)}</td><td>${esc(x.rotina || '-')}</td><td>${esc(compBR(x.competencia))}</td><td>${esc(x.por)}</td><td class="small">${esc(x.resultado)}</td><td>${x.relatorioId ? `<button class="btn ghost sm" data-action="hist-abrir" data-id="${esc(x.relatorioId)}">Abrir</button>` : '-'}</td></tr>`).join('') || '<tr><td colspan="8"><div class="empty">Nenhum registro neste filtro.</div></td></tr>'}
+      </tbody></table></div></div>` +
+      (sel ? painel('hist-dw', `${sel.frente} · ${compBR(sel.competencia)}`, esc(stHist(sel) + ' por ' + sel.por + ' em ' + sel.em),
+        dl([['Situação', stHist(sel)], ['Frente', sel.frente], ['Rotina', sel.rotina || '-'], ['Competência', compBR(sel.competencia)], ['Responsável', sel.por], ['Data', sel.em], ['Resultado', sel.resultado], ['Parecer', sel.obs || 'Sem observações', stHist(sel) === 'Devolvido']]),
+        sel.relatorioId ? `<button class="btn sm" data-action="hist-abrir" data-id="${esc(sel.relatorioId)}">Abrir relatório final</button>` : '<span class="small muted">Sem relatório guardado para este registro.</span>', 'hist-fechar') : '');
   }
 
   // ======================================================== USUÁRIOS (admin)
   const PAPEIS = { ambos: 'Executa e aprova', executora: 'Só executa', aprovadora: 'Só aprova', admin: 'Administradora' };
   function vUsuarios() {
     if (!R.ativo || papel() !== 'admin') return cabecalho('Gestão', 'Usuários', '') + '<div class="alert info"><div>Esta tela é só da administradora do portal compartilhado.</div></div>';
-    const u = state.usuarios, nova = R.novaSenha;
+    const u = state.usuarios, nova = R.novaSenha, uf = state.usrFiltro;
     const opts = (sel) => Object.entries(PAPEIS).map(([v, t]) => `<option value="${v}" ${sel === v ? 'selected' : ''}>${t}</option>`).join('');
-    return cabecalho('Gestão', 'Usuários', 'Quem entra no portal e o que cada pessoa pode fazer. "Executa e aprova" faz o fluxo inteiro: sobe, confere, envia, dá o aval e aprova. Os perfis "só executa" e "só aprova" limitam a pessoa a uma parte. A administradora faz tudo e cadastra as pessoas.') +
-      `<div class="card"><div class="card-head"><h2>Aprovação</h2></div><div class="row"><label class="fld">Quem pode aprovar uma conferência<select data-cfg="exigirAprovadorDiferente" data-bool="1"><option value="" ${config.exigirAprovadorDiferente ? '' : 'selected'}>Qualquer pessoa que aprova, inclusive quem enviou</option><option value="1" ${config.exigirAprovadorDiferente ? 'selected' : ''}>Só outra pessoa (quem enviou não aprova)</option></select></label><span class="small muted" style="flex:1;min-width:240px">O histórico sempre registra quem enviou e quem aprovou, nos dois casos.</span></div></div>` +
+    const sit = (x) => (!x.ativo ? 'off' : x.trocar_senha ? 'novo' : 'ativo');
+    const b = (uf.busca || '').toLowerCase();
+    const vis = R.usuarios.filter((x) => (uf.f === 'todos' || sit(x) === uf.f) && (!uf.papel || x.papel === uf.papel) && (!b || (x.nome + ' ' + x.email).toLowerCase().includes(b)));
+    const n = (v) => R.usuarios.filter((x) => sit(x) === v).length;
+    const sel = uf.ver && R.usuarios.find((x) => String(x.id) === String(uf.ver));
+    const acoes = (x) => (x.id === R.me.id ? '<span class="small muted">você</span>' : `<button class="btn ghost sm" data-action="usr-senha" data-id="${esc(x.id)}">Nova senha</button> <button class="btn ${x.ativo ? 'danger' : 'ghost'} sm" data-action="usr-ativo" data-id="${esc(x.id)}" data-v="${x.ativo ? 0 : 1}">${x.ativo ? 'Desativar' : 'Reativar'}</button>`);
+    return cabecalho('Gestão', 'Usuários', 'Quem entra no portal e o que cada pessoa pode fazer. "Executa e aprova" faz o fluxo inteiro; "Só executa" e "Só aprova" limitam a uma parte.') +
       (nova ? `<div class="alert ok"><div><b>Senha temporária de ${esc(nova.email)}</b>Passe por um canal separado do e-mail de acesso (telefone ou mensagem). No primeiro acesso o portal pede para trocar. Ela não aparece de novo.<br><span class="senha-temp">${esc(nova.senha)}</span></div><button class="btn ghost sm" data-action="usr-ok" style="margin-left:auto">Já anotei</button></div>` : '') +
-      `<div class="card"><div class="card-head"><h2>Nova pessoa</h2></div><div class="row">
-        <label class="fld" style="flex:1;min-width:200px">Nome<input type="text" data-bind="usuarios.nome" value="${esc(u.nome)}"></label>
-        <label class="fld" style="flex:1;min-width:220px">E-mail<input type="text" data-bind="usuarios.email" value="${esc(u.email)}" inputmode="email" autocomplete="off"></label>
-        <label class="fld">Perfil<select data-bind="usuarios.papel">${opts(u.papel)}</select></label>
-        <button class="btn" data-action="usr-criar">Cadastrar</button></div></div>
-      <div class="card"><div class="card-head"><h2>Pessoas com acesso</h2></div><div class="tbl-wrap"><table><thead><tr><th>Nome</th><th>E-mail</th><th>Perfil</th><th>Situação</th><th>Último acesso</th><th></th></tr></thead><tbody>
-      ${R.usuarios.map((x) => `<tr><td>${esc(x.nome)}</td><td>${esc(x.email)}</td><td><select data-usr-papel="${esc(x.id)}" ${x.id === R.me.id ? 'disabled' : ''} aria-label="Perfil de ${esc(x.nome)}">${opts(x.papel)}</select></td>
+      `<div class="kcards">
+        ${kcBtn('Pessoas', int(R.usuarios.length), 'com cadastro no portal', 'data-action="usr-f" data-v="todos"', uf.f === 'todos')}
+        ${kcBtn('Ativas', int(n('ativo')), 'entram normalmente', 'data-action="usr-f" data-v="ativo"', uf.f === 'ativo', 'ok')}
+        ${kcBtn('Aguardam 1º acesso', int(n('novo')), 'precisam trocar a senha', 'data-action="usr-f" data-v="novo"', uf.f === 'novo', 'vez')}
+        ${kcBtn('Desativadas', int(n('off')), 'sem acesso', 'data-action="usr-f" data-v="off"', uf.f === 'off')}
+      </div>
+      <div class="filtros"><label class="fld">Perfil<select data-bind="usrFiltro.papel"><option value="">Todos</option>${Object.entries(PAPEIS).map(([v, t]) => `<option value="${v}" ${uf.papel === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+        <label class="fld grow">Buscar<input type="search" data-bind="usrFiltro.busca" value="${esc(uf.busca)}" placeholder="Nome ou e-mail"></label><span class="conta">${int(vis.length)} de ${int(R.usuarios.length)} pessoas</span></div>
+      <div class="card flush"><div class="tbl-wrap bare"><table><thead><tr><th>Nome</th><th>E-mail</th><th>Perfil</th><th>Situação</th><th>Último acesso</th><th></th></tr></thead><tbody>
+      ${vis.map((x) => `<tr class="clic ${String(uf.ver) === String(x.id) ? 'op-on' : ''}" data-action="usr-ver" data-id="${esc(x.id)}"><td>${esc(x.nome)}</td><td>${esc(x.email)}</td><td><select data-usr-papel="${esc(x.id)}" ${x.id === R.me.id ? 'disabled' : ''} aria-label="Perfil de ${esc(x.nome)}">${opts(x.papel)}</select></td>
         <td>${!x.ativo ? pill('mute', 'Desativado') : x.trocar_senha ? pill('warn', 'Aguarda 1º acesso') : pill('ok', 'Ativo')}</td><td class="small">${esc(x.ultimo_acesso || '-')}</td>
-        <td class="num">${x.id === R.me.id ? '<span class="small muted">você</span>' : `<button class="btn ghost sm" data-action="usr-senha" data-id="${esc(x.id)}">Nova senha</button> <button class="btn ${x.ativo ? 'danger' : 'ghost'} sm" data-action="usr-ativo" data-id="${esc(x.id)}" data-v="${x.ativo ? 0 : 1}">${x.ativo ? 'Desativar' : 'Reativar'}</button>`}</td></tr>`).join('')}
-      </tbody></table></div></div>`;
+        <td class="num">${acoes(x)}</td></tr>`).join('') || '<tr><td colspan="6"><div class="empty">Ninguém neste filtro.</div></td></tr>'}
+      </tbody></table></div></div>
+      <div class="duas">
+        <div class="card"><div class="card-head"><h2>Nova pessoa</h2></div><div class="row">
+          <label class="fld" style="flex:1;min-width:180px">Nome<input type="text" data-bind="usuarios.nome" value="${esc(u.nome)}"></label>
+          <label class="fld" style="flex:1;min-width:200px">E-mail<input type="text" data-bind="usuarios.email" value="${esc(u.email)}" inputmode="email" autocomplete="off"></label>
+          <label class="fld">Perfil<select data-bind="usuarios.papel">${opts(u.papel)}</select></label>
+          <button class="btn" data-action="usr-criar">Cadastrar</button></div></div>
+        <div class="card"><div class="card-head"><h2>Aprovação</h2></div><label class="fld">Quem pode aprovar uma conferência<select data-cfg="exigirAprovadorDiferente" data-bool="1"><option value="" ${config.exigirAprovadorDiferente ? '' : 'selected'}>Qualquer pessoa que aprova, inclusive quem enviou</option><option value="1" ${config.exigirAprovadorDiferente ? 'selected' : ''}>Só outra pessoa (quem enviou não aprova)</option></select></label><p class="small muted" style="margin-top:8px">O histórico sempre registra quem enviou e quem aprovou, nos dois casos.</p></div>
+      </div>` +
+      (sel ? painel('usr-dw', sel.nome, esc(sel.email), dl([['Perfil', PAPEIS[sel.papel] || sel.papel], ['Situação', !sel.ativo ? 'Desativado' : sel.trocar_senha ? 'Aguarda 1º acesso' : 'Ativo'], ['Último acesso', sel.ultimo_acesso || '-'], ['E-mail', sel.email]]), acoes(sel), 'usr-fechar') : '');
   }
 
   function vSenha() {
@@ -1177,7 +1312,7 @@
     overlay('Conferindo Lyceum x Integração x Razão...'); await pausa();
     try {
       s.res = FAT.conferencia.run({ integracao: s.reports.integracao.rows, mov: s.reports.movLyceum.rows, razao: s.reports.razao.rows, rotina: s.rotina, config });
-      s.decisoes = {}; s.aval = {}; s.sel = ''; s.avalFiltro = 'todos'; s.avalBusca = ''; s.fluxo = fluxoNovo(); s.valCheck = false; s.valObs = ''; s.filtro = 'todas'; s.filial = ''; s.dia = ''; s.busca = ''; s.aba = null; s.sub = null;
+      s.decisoes = {}; s.aval = {}; s.sel = ''; s.avalFiltro = 'todos'; s.avalBusca = ''; s.fluxo = fluxoNovo(); s.valCheck = false; s.valObs = ''; s.filtro = 'todas'; s.filial = ''; s.dia = ''; s.busca = ''; s.aba = null; s.sub = null; s.selec = new Set(); s.op = '';
     } catch (e) { console.error(e); toast('Erro ao processar: ' + e.message); }
     if (R.ativo && s.res) await gravarConferencia('f1', F1_ARQS);
     overlay(null); render();
@@ -1309,6 +1444,31 @@
       case 'f1-limpar': f1.reports = {}; if (!R.ativo) f1.res = null; render(); break;
       case 'f1-filtro': f1.filtro = el.dataset.v; render(); break;
       case 'f1-cel': f1.filial = el.dataset.f; f1.dia = el.dataset.d; f1.filtro = 'todas'; f1.busca = ''; irAba('f1', 'pend'); render(); document.getElementById('sec-pend')?.scrollIntoView({ block: 'start' }); break;
+      case 'f1-op': { if (ev.target.closest('input, select, textarea, button, a, label')) break; f1.op = f1.op === el.dataset.id ? '' : el.dataset.id; render(); break; }
+      case 'f1-op-fechar': f1.op = ''; render(); break;
+      case 'f1-op-nav': { const l = listaPend(f1.res), i = l.findIndex((p) => p.idOp === f1.op), n = l[i + Number(el.dataset.d)]; if (n) { f1.op = n.idOp; render(); const tr = document.querySelector(`tr[data-id="${CSS.escape(n.idOp)}"]`); if (tr) tr.scrollIntoView({ block: 'nearest' }); } break; }
+      case 'f1-criar-regra': rg.aba = 'regras'; rg.edit = -1; rg.ver = null; rg.novaBase = { tipo: el.dataset.tipo, nome: el.dataset.nome }; f1.op = ''; location.hash = '#regras'; break;
+      case 'f1-lote-limpar': f1.selec.clear(); render(); break;
+      case 'f1-lote-aplicar': {
+        if (!podeDecidir(f1)) break;
+        if (!f1.loteDec) { toast('Escolha a decisão para as selecionadas.'); break; }
+        const ids = f1.res.pendencias.filter((p) => f1.selec.has(p.idOp)).map((p) => p.idOp), obs = f1.loteObs.trim();
+        ids.forEach((id) => { const d = f1.decisoes[id] || (f1.decisoes[id] = {}); d.decisao = f1.loteDec; if (obs) d.obs = obs; agendar('f1', 'decisoes', id); });
+        toast(`Decisão "${f1.loteDec}" registrada em ${int(ids.length)} pendência(s).`);
+        f1.selec.clear(); f1.loteObs = ''; render(); break;
+      }
+      case 'f3-aba': state.f3aba = el.dataset.v; render(); break;
+      case 'hist-f': state.hist.f = el.dataset.v; state.hist.ver = null; render(); break;
+      case 'hist-ver': { if (ev.target.closest('button, a, input, select')) break; const i = Number(el.dataset.i); state.hist.ver = state.hist.ver === i ? null : i; render(); break; }
+      case 'hist-fechar': state.hist.ver = null; render(); break;
+      case 'hist-ir': state.hist.f = el.dataset.v; state.hist.ver = null; location.hash = '#historico'; break;
+      case 'usr-f': state.usrFiltro.f = el.dataset.v; render(); break;
+      case 'usr-ver': { if (ev.target.closest('button, a, input, select')) break; const u = state.usrFiltro; u.ver = u.ver === el.dataset.id ? '' : el.dataset.id; render(); break; }
+      case 'usr-fechar': state.usrFiltro.ver = ''; render(); break;
+      case 'regra-ver': { if (ev.target.closest('button, a, input, select')) break; const i = Number(el.dataset.i); rg.ver = rg.ver === i ? null : i; render(); break; }
+      case 'regra-fechar': rg.ver = null; render(); break;
+      case 'regra-rot': rg.rotinaFiltro = el.dataset.v; render(); break;
+      case 'tipo-f': rg.tipoF = el.dataset.v; render(); break;
       case 'f1-ver-sem-dec': f1.filtro = 'sem_dec'; f1.filial = ''; f1.dia = ''; f1.busca = ''; irAba('f1', 'pend'); render(); document.getElementById('sec-pend')?.scrollIntoView({ block: 'start' }); break;
       case 'f1-importar-tabelas': {
         if (f1.reports.tipoOperacao) config.tiposOperacao = f1.reports.tipoOperacao.rows.filter((t) => t.codigo);
@@ -1373,7 +1533,7 @@
       case 'cfg-exportar': baixarJSON(config, 'parametros-portal-fat.json'); break;
       case 'cfg-importar': $json.value = ''; $json.click(); break;
       case 'cfg-reset': if (confirm(R.ativo ? 'Restaurar todos os parâmetros para o padrão? As alterações feitas no portal serão perdidas para todo mundo.' : 'Restaurar todos os parâmetros para o padrão? As alterações feitas neste navegador serão perdidas.')) { config = R.ativo ? FAT.store.clone(FAT.DEFAULT_CONFIG) : FAT.store.resetConfig(); if (R.ativo) salvarConfig(); toast('Parâmetros restaurados.'); render(); } break;
-      case 'regra-nova': rg.edit = -1; render(); break;
+      case 'regra-nova': rg.edit = -1; rg.novaBase = null; rg.ver = null; render(); window.scrollTo(0, 0); break;
       case 'regra-filtro': rg.rotinaFiltro = el.dataset.v; render(); break;
       case 'regra-editar': rg.edit = +el.dataset.i; render(); window.scrollTo({ top: 0, behavior: 'smooth' }); break;
       case 'regra-cancelar': rg.edit = null; render(); break;
@@ -1433,6 +1593,7 @@
   // Atalhos do painel de aval: A de acordo, N não de acordo, setas para navegar.
   document.addEventListener('keydown', (ev) => {
     if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    if (ev.key === 'Escape') { const x = document.querySelector('.drawer .dw-x'); if (x && !(ev.target.closest && ev.target.closest('input, textarea, select'))) { x.click(); return; } }
     const fr = state.rota === 'frente1' ? 'f1' : state.rota === 'frente2' ? 'f2' : null;
     if (!fr || state[fr].fluxo.status !== 'em_aprovacao' || !podeAprovar(state[fr])) return;
     const ws = document.getElementById('avalws-' + fr); if (!ws) return;
@@ -1465,7 +1626,7 @@
     } else if (el.dataset.bind && el.type === 'text') aplicarBind(el);
     if (el.dataset.avalbusca) { const fr = el.dataset.avalbusca; state[fr].avalBusca = el.value; clearTimeout(state[fr]._tb); state[fr]._tb = setTimeout(() => atualizaAval(fr), 200); }
     if (el.dataset.avalobs) { const [fr, k] = el.dataset.avalobs.split(/\|(.*)/s); const a = state[fr].aval[k] || (state[fr].aval[k] = {}); a.obs = el.value; agendar(fr, 'aval', k); }
-    if (el.dataset.obs) { const d = state.f1.decisoes[el.dataset.obs] || (state.f1.decisoes[el.dataset.obs] = {}); d.obs = el.value; agendar('f1', 'decisoes', el.dataset.obs); }
+    if (el.dataset.obs) { const d = state.f1.decisoes[el.dataset.obs] || (state.f1.decisoes[el.dataset.obs] = {}); d.obs = el.value; agendar('f1', 'decisoes', el.dataset.obs); document.querySelectorAll(`[data-obs="${CSS.escape(el.dataset.obs)}"]`).forEach((x) => { if (x !== el) x.value = el.value; }); }
   });
   $main.addEventListener('change', (ev) => {
     const el = ev.target;
@@ -1482,7 +1643,13 @@
       const box = document.getElementById('aval-resumo-' + fr); if (box) box.innerHTML = resumoAvalHTML(fr);
       atualizaAndamento(fr);
     }
-    if (el.dataset.dec) { const d = state.f1.decisoes[el.dataset.dec] || (state.f1.decisoes[el.dataset.dec] = {}); d.decisao = el.value; agendar('f1', 'decisoes', el.dataset.dec); atualizaAndamento('f1'); }
+    if (el.dataset.dec) {
+      const d = state.f1.decisoes[el.dataset.dec] || (state.f1.decisoes[el.dataset.dec] = {}); d.decisao = el.value; agendar('f1', 'decisoes', el.dataset.dec);
+      document.querySelectorAll(`[data-dec="${CSS.escape(el.dataset.dec)}"]`).forEach((x) => { if (x !== el) x.value = el.value; });
+      atualizaAndamento('f1');
+    }
+    if (el.dataset.selop) { const sl = state.f1.selec; if (el.checked) sl.add(el.dataset.selop); else sl.delete(el.dataset.selop); const tr = el.closest('tr'); if (tr) tr.classList.toggle('sel', el.checked); atualizaLote(); }
+    if (el.dataset.selall) { const sl = state.f1.selec; listaPend(state.f1.res).forEach((p) => (el.checked ? sl.add(p.idOp) : sl.delete(p.idOp))); render(); }
     if (el.dataset.usrPapel) R.api('PATCH', 'usuarios?id=' + encodeURIComponent(el.dataset.usrPapel), { papel: el.value }).then(() => { toast('Perfil atualizado.'); recarregarUsuarios(); }).catch((e) => { toast(e.message); recarregarUsuarios(); });
     if (el.dataset.cfg) { config[el.dataset.cfg] = el.dataset.bool ? !!el.value : el.value; salvarConfig(); toast('Parâmetro atualizado.'); }
     if (el.dataset.ajmotivo != null) { ajustesCfg()[+el.dataset.ajmotivo].motivo = el.value; salvarConfig(); }
