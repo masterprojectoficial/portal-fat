@@ -507,4 +507,53 @@ tr.total td { background: var(--bg); font-weight: 700; border-top: 1px solid var
   .card.flush .tbl-wrap.bare { margin: 0 -16px; }
 }
 
-[id^="sec-"], .avalws, .card.decisao, .fluxo { scroll-margin-top: 68px; }
+[id^="sec-"], .avalws, .card.decisao, .fluxo { scroll-margin-top: 130px; }
+
+/* Abas por assunto (Frentes 1 e 2) */
+.etapas { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); background: #fff; border: 1px solid var(--line); border-radius: 6px 6px 0 0; overflow: hidden; }
+.et { display: flex; flex-direction: column; justify-content: center; gap: 2px; min-height: 54px; padding: 8px 14px; border: 0; border-left: 1px solid var(--line); background: #fff; text-align: left; cursor: pointer; font: inherit; color: var(--ink); min-width: 0; }
+.et:first-child { border-left: 0; }
+.et:hover { background: var(--navy-ll); }
+.et.on { background: var(--navy-l); box-shadow: inset 0 -3px 0 var(--accent); }
+.et b { font-size: 13.5px; font-weight: 600; color: var(--navy-dd); display: flex; align-items: center; }
+.et small { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.et-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); margin-right: 7px; flex: none; }
+.et-ok .et-dot { background: var(--ok); }
+
+/* Barra fixa de andamento, logo abaixo das abas */
+.andamento { position: sticky; top: 52px; z-index: 14; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 9px 14px; margin-bottom: 16px; background: #fff; border: 1px solid var(--line); border-top: 0; border-radius: 0 0 6px 6px; box-shadow: 0 8px 14px -12px rgba(0, 22, 46, .45); }
+.and-meio { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-width: 0; }
+.and-meio b { font-size: 13.5px; color: var(--navy-dd); }
+.and-bar { width: 200px; height: 8px; background: #eef0f3; border-radius: 4px; display: inline-flex; overflow: hidden; }
+.and-bar i { display: block; height: 100%; background: var(--ok); }
+.and-bar i.n { background: var(--bad); }
+.and-falta { font-size: 12.5px; color: var(--muted); }
+.vez-como { margin-left: auto; font-size: 13px; }
+.vez-como summary { cursor: pointer; color: var(--navy); font-weight: 600; }
+.vez-como[open] { flex-basis: 100%; margin-left: 0; }
+.vez-como ol { margin: 6px 0 6px; padding-left: 18px; max-width: 760px; }
+.vez-como p { margin: 6px 0 0; }
+.chip.chip-dec:not(.on) { color: var(--accent-d); font-weight: 600; }
+
+.subabas { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--line-2); margin-bottom: 16px; }
+.subabas button { border: 0; background: transparent; padding: 0 14px; min-height: 40px; font: inherit; font-size: 14px; color: var(--ink-2); cursor: pointer; border-bottom: 3px solid transparent; margin-bottom: -1px; }
+.subabas button:hover { color: var(--navy-dd); }
+.subabas button.on { color: var(--navy-dd); font-weight: 700; border-bottom-color: var(--navy); }
+.subabas .ct { display: inline-block; margin-left: 4px; padding: 0 7px; border-radius: 9px; font-size: 11px; font-weight: 700; background: var(--navy-l); color: var(--navy-dd); }
+table.fix1 th:first-child, table.fix1 td:first-child { position: sticky; left: 0; z-index: 2; background: #fff; }
+table.fix1 th:first-child { background: var(--head); z-index: 3; }
+table.fix1 tr.total td:first-child { background: var(--head); }
+
+/* Trâmite em linha do tempo */
+.tl { list-style: none; margin: 0; padding: 0; }
+.tl li { position: relative; display: flex; gap: 12px; padding-bottom: 14px; font-size: 13.5px; }
+.tl li:last-child { padding-bottom: 0; }
+.tl li:not(:last-child)::before { content: ""; position: absolute; left: 6px; top: 18px; bottom: 0; width: 2px; background: var(--line); }
+.tl-pt { flex: none; width: 14px; height: 14px; margin-top: 2px; border-radius: 50%; background: var(--navy); }
+.tl li.ok .tl-pt { background: var(--ok); }
+.tl li.bad .tl-pt { background: var(--bad); }
+.tl li.tl-agora .tl-pt { background: #fff; border: 2px dashed var(--accent); }
+.tl li.tl-agora b { color: var(--accent-d); }
+.tl p { margin: 4px 0 0; font-size: 13px; color: var(--ink-2); }
+
+@media (max-width: 900px) { .etapas { grid-template-columns: repeat(2, minmax(0, 1fr)); } .et { border-top: 1px solid var(--line); } .andamento { position: static; } .and-bar { width: 120px; } }
