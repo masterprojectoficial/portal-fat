@@ -2,9 +2,13 @@
 //   GET ?atual=1          -> { f1, f2 } conferência atual de cada frente
 //   GET ?id=              -> uma conferência
 //   POST { frente, rotina, competencia, resultado, arquivos }  (executora) -> nova conferência em conferência
-//   PATCH ?id= { decisoes?, aval? }  -> grava só as chaves enviadas (valor null apaga)
+//   PATCH ?id= { decisoes?, aval?, ajuda?, comentarios? }  -> grava só as chaves enviadas e devolve os itens mexidos
+//     decisoes    { [idOp]: { decisao, obs } | null }   executora, em rascunho ou devolvido (null limpa a decisão, mantém a conversa)
+//     ajuda       { [chave]: true | false }             qualquer pessoa logada ("Preciso de ajuda")
+//     comentarios { [chave]: "texto" | { texto } | { remover: id } }  qualquer pessoa logada (remover: só quem escreveu ou admin)
+//   Formato gravado por item em conferencias.decisoes: ver docs/decisoes-conversa.md
 const crypto = require('crypto');
-const { rota, corpo, query, Erro } = require('./_lib/http');
+const { rota, corpo, query, Erro, agoraBR } = require('./_lib/http');
 const { q, um, tx } = require('./_lib/db');
 const { usuario, pode } = require('./_lib/auth');
 const { paraTela, json, SELECT_CONF, itensAval, exigeAprovadorDiferente } = require('./_lib/conf');
@@ -26,6 +30,11 @@ function mesclar(base, delta, validar) {
 }
 const texto = (s, max) => String(s == null ? '' : s).slice(0, max);
 const DECISOES = ['', 'Reprocessar', 'Justificar', 'Criar regra', 'Abrir chamado'];
+const MAX_COMENTARIOS = 200;
+const chave = (k) => { if (typeof k !== 'string' || !k || k.length > 200) throw new Erro(400, 'Chave inválida.'); return k; };
+const quem = (u) => ({ por: u.nome, usuario_id: u.id, em: agoraBR() });
+// Item sem decisão, sem ajuda marcada e sem comentários sai do JSON.
+const vazio = (d) => !d.decisao && !d.obs && !(d.ajuda && d.ajuda.marcado) && !(d.comentarios || []).length;
 
 module.exports = rota({
   GET: async (req) => {
@@ -64,7 +73,8 @@ module.exports = rota({
         const chaves = new Set(itensAval(b.frente, b.resultado).map((i) => i.key));
         Object.entries(json(dev.aval, {})).forEach(([k, v]) => { if (chaves.has(k)) aval[k] = v; });
         const ids = new Set((b.resultado.pendencias || []).map((p) => p.idOp));
-        Object.entries(json(dev.decisoes, {})).forEach(([k, v]) => { if (ids.has(k)) decisoes[k] = v; });
+        // Decisões e conversa seguem para os itens que ainda existem (pendências por idOp, ou chaves do aval).
+        Object.entries(json(dev.decisoes, {})).forEach(([k, v]) => { if (ids.has(k) || chaves.has(k)) decisoes[k] = v; });
         aprovador = dev.aprovador_previsto;
       }
       await t.q("UPDATE conferencias SET status = 'descartada' WHERE frente = ? AND status IN ('rascunho', 'devolvido')", [b.frente]);
@@ -82,15 +92,48 @@ module.exports = rota({
       const c = await t.um('SELECT id, status, decisoes, aval, fluxo FROM conferencias WHERE id = ? FOR UPDATE', [id]);
       if (!c) throw new Erro(404, 'Conferência não encontrada.');
       const sets = [], vals = [];
+      const dec = json(c.decisoes, {}), mexidos = new Set();
+      const item = (k) => { mexidos.add(chave(k)); const d = dec[k] && typeof dec[k] === 'object' ? dec[k] : {}; dec[k] = d; return d; };
       if (b.decisoes) {
         if (!pode(u, 'executora')) throw new Erro(403, 'Seu perfil não registra decisões.');
         if (!['rascunho', 'devolvido'].includes(c.status)) throw new Erro(409, 'As decisões ficam travadas enquanto a conferência está com a aprovadora ou depois de aprovada.');
-        const d = mesclar(json(c.decisoes, {}), b.decisoes, (v) => {
-          const dec = texto(v.decisao, 40);
-          if (!DECISOES.includes(dec)) throw new Erro(400, 'Decisão inválida.');
-          return { decisao: dec, obs: texto(v.obs, 1000) };
+        Object.entries(b.decisoes).forEach(([k, v]) => {
+          const d = item(k);
+          if (v === null) { ['decisao', 'obs', 'por', 'usuario_id', 'em'].forEach((f) => delete d[f]); return; }
+          const decisao = texto(v && v.decisao, 40), obs = texto(v && v.obs, 1000);
+          if (!DECISOES.includes(decisao)) throw new Erro(400, 'Decisão inválida.');
+          // Quem decidiu e quando só muda quando a decisão ou a observação mudam de fato.
+          if ((d.decisao || '') !== decisao || (d.obs || '') !== obs) Object.assign(d, { decisao, obs }, quem(u));
         });
-        sets.push('decisoes = ?'); vals.push(JSON.stringify(d));
+      }
+      if ((b.ajuda || b.comentarios) && c.status === 'descartada') throw new Erro(409, 'Esta conferência foi descartada.');
+      if (b.ajuda) {
+        Object.entries(b.ajuda).forEach(([k, v]) => {
+          if (typeof v !== 'boolean') throw new Erro(400, 'Ajuda deve ser true ou false.');
+          const d = item(k);
+          if (!!(d.ajuda && d.ajuda.marcado) !== v) d.ajuda = { marcado: v, ...quem(u) };
+        });
+      }
+      if (b.comentarios) {
+        Object.entries(b.comentarios).forEach(([k, v]) => {
+          const d = item(k), lista = Array.isArray(d.comentarios) ? d.comentarios : [];
+          if (v && typeof v === 'object' && v.remover) {
+            const i = lista.findIndex((x) => x.id === String(v.remover));
+            if (i < 0) throw new Erro(404, 'Comentário não encontrado.');
+            if (lista[i].usuario_id !== u.id && u.papel !== 'admin') throw new Erro(403, 'Só quem escreveu pode apagar o comentário.');
+            lista.splice(i, 1);
+          } else {
+            const t = texto(typeof v === 'string' ? v : v && v.texto, 2000).trim();
+            if (!t) throw new Erro(400, 'Comentário vazio.');
+            if (lista.length >= MAX_COMENTARIOS) throw new Erro(409, 'Este item já tem comentários demais.');
+            lista.push({ id: crypto.randomUUID(), texto: t, papel: u.papel, ...quem(u) });
+          }
+          d.comentarios = lista;
+        });
+      }
+      if (mexidos.size) {
+        mexidos.forEach((k) => { if (vazio(dec[k])) delete dec[k]; });
+        sets.push('decisoes = ?'); vals.push(JSON.stringify(dec));
       }
       if (b.aval) {
         if (!pode(u, 'aprovadora')) throw new Erro(403, 'Seu perfil não dá aval.');
@@ -106,7 +149,9 @@ module.exports = rota({
       }
       if (!sets.length) throw new Erro(400, 'Nada para gravar.');
       await t.q(`UPDATE conferencias SET ${sets.join(', ')}, versao = versao + 1 WHERE id = ?`, [...vals, id]);
-      return { ok: true };
+      const itens = {};
+      mexidos.forEach((k) => { itens[k] = dec[k] || null; });
+      return { ok: true, decisoes: itens };
     });
   },
 });
