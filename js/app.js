@@ -86,7 +86,8 @@
       const corpo = corpoPendente(fr), dk = [...p.decisoes], ak = [...p.aval];
       p.decisoes.clear(); p.aval.clear();
       try {
-        await R.api('PATCH', 'conferencias?id=' + encodeURIComponent(s.id), corpo);
+        const r = await R.api('PATCH', 'conferencias?id=' + encodeURIComponent(s.id), corpo);
+        if (r && r.decisoes) Object.entries(r.decisoes).forEach(([k, v]) => { const d = s.decisoes[k]; if (!d || p.decisoes.has(k)) return; ['por', 'usuario_id', 'em'].forEach((f) => { if (v && v[f] !== undefined) d[f] = v[f]; else delete d[f]; }); atualizaConv(fr, k, true); });
         marcaSalvo('Salvo às ' + new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }));
       } catch (e) {
         if (e.status !== 403 && e.status !== 409) { dk.forEach((k) => p.decisoes.add(k)); ak.forEach((k) => p.aval.add(k)); }
@@ -150,7 +151,7 @@
     const box = document.getElementById('userbox'); if (!box) return;
     const PAP = { admin: 'administradora', executora: 'executora', aprovadora: 'aprovadora', ambos: 'executa e aprova' };
     const ini = R.me.nome.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0].toUpperCase()).join('');
-    box.innerHTML = `<div class="me"><span class="av" aria-hidden="true">${esc(ini)}</span><span class="me-tx"><b>${esc(R.me.nome)}</b><small>${PAP[R.me.papel] || ''}</small></span></div><div class="me-links"><a href="#senha">Trocar senha</a><a href="#" data-sair>Sair</a></div><div class="foot">Master Project · versão 1.9.0</div>`;
+    box.innerHTML = `<div class="me"><span class="av" aria-hidden="true">${esc(ini)}</span><span class="me-tx"><b>${esc(R.me.nome)}</b><small>${PAP[R.me.papel] || ''}</small></span></div><div class="me-links"><a href="#senha">Trocar senha</a><a href="#" data-sair>Sair</a></div><div class="foot">Master Project · versão 2.0.0</div>`;
     box.querySelector('[data-sair]').addEventListener('click', (e) => { e.preventDefault(); salvarPendentes().finally(R.sair); });
     if (R.me.papel === 'admin') document.getElementById('navUsuarios').classList.remove('hidden');
   }
@@ -210,6 +211,33 @@
   // Painel de detalhe à direita (título e subtítulo já escapados por quem chama o subtítulo).
   const painel = (id, titulo, sub, corpo, rodape, fechar) => `<aside class="drawer" id="${id}" role="dialog" aria-label="${esc(titulo)}"><div class="dw-head"><div class="dw-tt"><b>${esc(titulo)}</b>${sub ? `<small>${sub}</small>` : ''}</div><button type="button" class="dw-x" data-action="${fechar}" aria-label="Fechar o painel">×</button></div><div class="dw-body">${corpo}</div>${rodape ? `<div class="dw-foot">${rodape}</div>` : ''}</aside>`;
   const dl = (campos) => `<dl class="av-dl">${campos.map(([k, v, hl]) => `<div class="${hl ? 'hl' : ''}"><dt>${esc(k)}</dt><dd>${esc(v == null || v === '' ? '-' : v)}</dd></div>`).join('')}</dl>`;
+
+  // ---------- conversa por item: quem decidiu, "Preciso de ajuda" e comentários (só no portal com login)
+  // A chave é o idOp na Frente 1 e a chave do aval nos demais itens (u:<unidade> na Frente 2).
+  const chaveConv = (fr, key) => (fr === 'f1' && key.startsWith('p:') ? key.slice(2) : key);
+  const itemDec = (fr, k) => state[fr].decisoes[k] || {};
+  const temAjuda = (d) => !!(d && d.ajuda && d.ajuda.marcado);
+  const nComent = (d) => ((d && d.comentarios) || []).length;
+  const minhaDecisao = (d) => !!(R.ativo && d && d.decisao && d.usuario_id === R.me.id);
+  const ICO_COM = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3h11v7.5H7l-3 2.5v-2.5H2.5z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>';
+  function marcasConv(d) {
+    const a = temAjuda(d), n = nComent(d);
+    return (a ? '<span class="cv-ic aj" title="Preciso de ajuda">?</span>' : '') + (n ? `<span class="cv-ic cm" title="${n} comentário(s)">${ICO_COM}${n}</span>` : '');
+  }
+  const decPorTxt = (d) => (d && d.decisao && d.por ? `Decidido por <b>${esc(d.por)}</b> em ${esc(d.em || '')}` : '');
+  const convLigada = (fr) => R.ativo && !!state[fr].id;
+  function conversaHTML(fr, k) {
+    const d = itemDec(fr, k), aj = d.ajuda || {}, on = !!aj.marcado, lista = d.comentarios || [], lig = convLigada(fr);
+    const quem = aj.por ? `${on ? 'Marcado' : 'Desmarcado'} por ${esc(aj.por)} em ${esc(aj.em || '')}` : 'Marque quando o item precisar de outra pessoa.';
+    const pode = (c) => R.ativo && (c.usuario_id === R.me.id || papel() === 'admin');
+    return `<div class="conv" data-conv-k="${esc(fr + '|' + k)}">
+      <div class="conv-aj"><button type="button" class="btn sm ${on ? 'aj-on' : 'ghost'}" data-action="conv-ajuda" data-fr="${fr}" data-k="${esc(k)}" aria-pressed="${on}" ${lig ? '' : 'disabled'}>${on ? '? Precisa de ajuda' : 'Preciso de ajuda'}</button><span class="small muted">${quem}</span></div>
+      <div class="conv-t">Conversa${lista.length ? ' · ' + int(lista.length) : ''}</div>
+      ${lista.length ? `<ol class="conv-lista">${lista.map((c) => `<li class="${R.ativo && c.usuario_id === R.me.id ? 'meu' : ''}"><div class="conv-q"><b>${esc(c.por || '')}</b><span>${esc(NOME_PAPEL[c.papel] || c.papel || '')}</span><time>${esc(c.em || '')}</time>${pode(c) ? `<button type="button" class="conv-rm" data-action="conv-remover" data-fr="${fr}" data-k="${esc(k)}" data-id="${esc(c.id)}">remover</button>` : ''}</div><p>${esc(c.texto)}</p></li>`).join('')}</ol>` : '<p class="small muted">Nenhum comentário ainda.</p>'}
+      ${lig ? `<div class="conv-novo"><textarea data-convtx="${esc(fr + '|' + k)}" rows="2" maxlength="2000" placeholder="Escreva para o time (Ctrl+Enter envia)" aria-label="Novo comentário"></textarea><button type="button" class="btn sm" data-action="conv-enviar" data-fr="${fr}" data-k="${esc(k)}">Comentar</button></div>`
+        : `<p class="small conv-off">${R.ativo ? 'A conversa abre quando a conferência estiver gravada no portal.' : 'A conversa e o "Preciso de ajuda" funcionam no portal compartilhado, com login. Neste modo local ficam desativados.'}</p>`}
+    </div>`;
+  }
   const DECISOES = ['Reprocessar', 'Justificar', 'Criar regra', 'Abrir chamado'];
   const cabecalho = (kicker, titulo, texto, direita = '') => `<div class="page-head"><div><div class="kicker">${esc(kicker)}</div><h1>${esc(titulo)}</h1>${texto ? `<p>${texto}</p>` : ''}</div>${direita}</div>`;
   const iconeUpload = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 15V4m0 0L7.5 8.5M12 4l4.5 4.5"/><path d="M4 15v4h16v-4"/></svg>';
@@ -588,13 +616,16 @@
   function chipsF1(r) {
     const k = r.kpis, com = r.pendencias.filter(temDecisao).length, s = state.f1;
     const chips = [['todas', 'Todas', k.pendentes], ['nao_integrado', 'Não integrou', k.nao_integrado], ['nao_contabilizado', 'Fora do razão', k.nao_contabilizado], ['erro', 'Erro', k.erro], ['sem_dec', 'Sem decisão', r.pendencias.length - com], ['com_dec', 'Com decisão', com]];
-    return chips.map(([v, t, n]) => `<button type="button" class="chip ${s.filtro === v ? 'on' : ''} ${v === 'sem_dec' ? 'chip-dec' : ''}" data-action="f1-filtro" data-v="${v}">${esc(t)} · ${int(n)}</button>`).join('');
+    if (R.ativo) chips.push(['minhas', 'Minhas decisões', r.pendencias.filter((p) => minhaDecisao(s.decisoes[p.idOp])).length], ['ajuda', 'Preciso de ajuda', r.pendencias.filter((p) => temAjuda(s.decisoes[p.idOp])).length]);
+    return chips.map(([v, t, n]) => `<button type="button" class="chip ${s.filtro === v ? 'on' : ''} ${v === 'sem_dec' ? 'chip-dec' : ''}" data-action="f1-filtro" data-v="${v}">${v === 'ajuda' ? '<span class="cv-ic aj" aria-hidden="true">?</span>' : ''}${esc(t)} · ${int(n)}</button>`).join('');
   }
   function listaPend(r) {
     const s = state.f1;
     let lista = r.pendencias;
     if (s.filtro === 'sem_dec') lista = lista.filter((p) => !temDecisao(p));
     else if (s.filtro === 'com_dec') lista = lista.filter(temDecisao);
+    else if (s.filtro === 'minhas') lista = lista.filter((p) => minhaDecisao(s.decisoes[p.idOp]));
+    else if (s.filtro === 'ajuda') lista = lista.filter((p) => temAjuda(s.decisoes[p.idOp]));
     else if (s.filtro !== 'todas') lista = lista.filter((p) => p.status === s.filtro);
     if (s.filial) lista = lista.filter((p) => p.filial === s.filial);
     if (s.dia) lista = lista.filter((p) => p.dia === s.dia);
@@ -632,7 +663,7 @@
       <div class="tbl-wrap tbl-scroll"><table><thead><tr><th class="ck">${dec ? `<input type="checkbox" data-selall="1" ${todasSel ? 'checked' : ''} title="Selecionar todas do filtro" aria-label="Selecionar as ${int(lista.length)} pendências do filtro">` : ''}</th>${avalHead(s)}<th>Situação</th><th>Unidade</th><th>Dia</th><th>ID operação</th><th>Tipo de operação</th><th class="num">Valor</th><th>Decisão</th><th>Observação</th><th>Cobrança</th><th>PRINCIP_COD_LANC</th></tr></thead><tbody>
       ${lista.slice(0, LIM).map((p) => { const d = s.decisoes[p.idOp] || {}, on = sel.has(p.idOp); return `<tr class="clic ${classeAval('f1', 'p:' + p.idOp)} ${s.op === p.idOp ? 'op-on' : ''} ${on ? 'sel' : ''}" data-action="f1-op" data-id="${esc(p.idOp)}" data-pend="${esc(p.idOp)}"><td class="ck">${dec ? `<input type="checkbox" data-selop="${esc(p.idOp)}" ${on ? 'checked' : ''} aria-label="Selecionar a operação ${esc(p.idOp)}">` : ''}</td>${avalCells('f1', 'p:' + p.idOp)}
         <td>${pill(p.status === 'erro' ? 'bad' : p.status === 'nao_contabilizado' ? 'warn' : 'bad', S[p.status])}</td>
-        <td>${esc(p.filial)}</td><td>${esc(dataBR(p.dia))}</td><td class="mono">${esc(p.idOp)}</td>
+        <td>${esc(p.filial)}</td><td>${esc(dataBR(p.dia))}</td><td class="mono">${esc(p.idOp)}<span class="cv-marcas" data-cvmark="${esc('f1|' + p.idOp)}">${marcasConv(d)}</span></td>
         <td>${esc(p.tipoOp)} · ${esc(p.nomeTipoOp)}${p.msgErro ? `<div class="small" style="color:var(--bad)">${esc(p.msgErro)}</div>` : ''}</td>
         <td class="num">${brl(p.valor)}</td>
         <td><select data-dec="${esc(p.idOp)}" ${dec ? '' : 'disabled'} aria-label="Decisão da operação ${esc(p.idOp)}"><option value="">-</option>${DECISOES.map((o) => `<option ${d.decisao === o ? 'selected' : ''}>${o}</option>`).join('')}</select></td>
@@ -648,14 +679,16 @@
     const s = state.f1, S = FAT.conferencia.STATUS, p = s.op && r.pendencias.find((x) => x.idOp === s.op);
     if (!p) return '';
     const it = itensAval('f1').find((i) => i.key === 'p:' + p.idOp);
-    const campos = it ? it.campos.filter(([k]) => !/da executora$/.test(k)) : [];
+    const campos = it ? it.campos.filter(([k]) => !/da executora$|^Decidido por$/.test(k)) : [];
     const d = s.decisoes[p.idOp] || {}, ok = podeDecidir(s), a = s.aval['p:' + p.idOp];
     const l = listaPend(r), i = l.findIndex((x) => x.idOp === p.idOp);
     const corpo = dl(campos) + `<div class="dw-form">
         <label class="fld">Decisão<select data-dec="${esc(p.idOp)}" ${ok ? '' : 'disabled'}><option value="">Sem decisão</option>${DECISOES.map((o) => `<option ${d.decisao === o ? 'selected' : ''}>${o}</option>`).join('')}</select></label>
         <label class="fld">Observação<textarea data-obs="${esc(p.idOp)}" ${ok ? '' : 'disabled'} rows="3" placeholder="Opcional">${esc(d.obs || '')}</textarea></label>
+        <p class="small dec-por" data-decpor="${esc('f1|' + p.idOp)}">${decPorTxt(d)}</p>
         <p class="small muted">${ok ? 'Salvo sozinho, igual à tabela.' : 'As decisões ficam travadas enquanto a conferência está com a aprovadora ou depois da aprovação.'}</p></div>` +
-      (a && a.ok ? `<div class="alert ${a.ok === 'sim' ? 'ok' : 'bad'}" style="margin-top:12px"><div><b>Aval da aprovadora: ${a.ok === 'sim' ? 'de acordo' : 'não de acordo'}</b>${esc(a.obs || '')}</div></div>` : '');
+      (a && a.ok ? `<div class="alert ${a.ok === 'sim' ? 'ok' : 'bad'}" style="margin-top:12px"><div><b>Aval da aprovadora: ${a.ok === 'sim' ? 'de acordo' : 'não de acordo'}</b>${esc(a.obs || '')}</div></div>` : '') +
+      conversaHTML('f1', p.idOp);
     const rodape = `<button type="button" class="btn ghost sm" data-action="f1-op-nav" data-d="-1" ${i > 0 ? '' : 'disabled'}>Anterior</button><button type="button" class="btn ghost sm" data-action="f1-op-nav" data-d="1" ${i >= 0 && i < l.length - 1 ? '' : 'disabled'}>Próximo</button>
       <span class="small muted">${i >= 0 ? `${int(i + 1)} de ${int(l.length)} no filtro` : 'fora do filtro'}</span>
       <button type="button" class="btn ghost sm" data-action="f1-criar-regra" data-tipo="${esc(p.tipoOp)}" data-nome="${esc(p.nomeTipoOp)}" style="margin-left:auto">Criar regra</button>`;
@@ -673,7 +706,7 @@
       return [
         ...s.res.pendencias.map((x) => { const d = s.decisoes[x.idOp] || {}; return { key: 'p:' + x.idOp, grupo: 'Pendências', label: `Pendência ${x.idOp} · tipo ${x.tipoOp} · ${x.filial} ${dataBR(x.dia)}`,
           titulo: `${x.tipoOp} · ${x.nomeTipoOp}`, sub: `${S[x.status]} · ${x.filial} · ${dataBR(x.dia)} · ${brl(x.valor)}`,
-          campos: [['Situação', S[x.status]], ['Unidade', nomeFilial(x.filial)], ['Dia', dataBR(x.dia)], ['ID operação', x.idOp], ['Tipo de operação', x.tipoOp + ' · ' + x.nomeTipoOp], ['Valor', brl(x.valor)], ['Cobrança', x.cobranca], ['PRINCIP_COD_LANC', x.principCodLanc], ...(x.msgErro ? [['Erro na integração', x.msgErro, 1]] : []), ['Decisão da executora', d.decisao || 'Sem decisão registrada', d.decisao ? 0 : 1], ['Observação da executora', d.obs || '-']] }; }),
+          campos: [['Situação', S[x.status]], ['Unidade', nomeFilial(x.filial)], ['Dia', dataBR(x.dia)], ['ID operação', x.idOp], ['Tipo de operação', x.tipoOp + ' · ' + x.nomeTipoOp], ['Valor', brl(x.valor)], ['Cobrança', x.cobranca], ['PRINCIP_COD_LANC', x.principCodLanc], ...(x.msgErro ? [['Erro na integração', x.msgErro, 1]] : []), ['Decisão da executora', d.decisao || 'Sem decisão registrada', d.decisao ? 0 : 1], ...(d.decisao && d.por ? [['Decidido por', `${d.por} em ${d.em || ''}`]] : []), ['Observação da executora', d.obs || '-']] }; }),
         ...just.map((g) => ({ key: 'j:' + g.tipoOp, grupo: 'Justificadas por regra', label: `Justificadas tipo ${g.tipoOp} · ${g.nome} (${g.qtd})`,
           titulo: `${g.tipoOp} · ${g.nome}`, sub: `${int(g.qtd)} operações · ${brl(g.valor)}`,
           campos: [['Tipo de operação', g.tipoOp + ' · ' + g.nome], ['Operações', int(g.qtd)], ['Valor', brl(g.valor)], ['Regra aplicada', g.analise || '-'], ['Ação', g.acao || '-']] })),
@@ -742,7 +775,7 @@
     vis.slice(0, LIM_AV).forEach((i) => {
       if (i.grupo !== grp) { grp = i.grupo; lista += `<li class="av-grp">${esc(grp)}</li>`; }
       const ok = (s.aval[i.key] || {}).ok || 'sem';
-      lista += `<li class="av-item st-${ok} ${i.key === s.sel ? 'on' : ''}" data-action="aval-sel" data-fr="${fr}" data-key="${esc(i.key)}" role="option" aria-selected="${i.key === s.sel}"><span class="mk"></span><span class="tx"><b>${esc(i.titulo)}</b><small>${esc(i.sub)}</small></span><span class="st" title="${ok === 'sim' ? 'De acordo' : ok === 'nao' ? 'Não de acordo' : 'Sem aval'}">${ok === 'sim' ? '✓' : ok === 'nao' ? '✕' : ''}</span></li>`;
+      lista += `<li class="av-item st-${ok} ${i.key === s.sel ? 'on' : ''}" data-action="aval-sel" data-fr="${fr}" data-key="${esc(i.key)}" role="option" aria-selected="${i.key === s.sel}"><span class="mk"></span><span class="tx"><b>${esc(i.titulo)}<span class="cv-marcas" data-cvmark="${esc(fr + '|' + chaveConv(fr, i.key))}">${marcasConv(itemDec(fr, chaveConv(fr, i.key)))}</span></b><small>${esc(i.sub)}</small></span><span class="st" title="${ok === 'sim' ? 'De acordo' : ok === 'nao' ? 'Não de acordo' : 'Sem aval'}">${ok === 'sim' ? '✓' : ok === 'nao' ? '✕' : ''}</span></li>`;
     });
     if (vis.length > LIM_AV) lista += `<li class="av-empty small">Mostrando ${LIM_AV} de ${int(vis.length)}. Use a busca para achar os demais.</li>`;
     if (!vis.length) lista = '<li class="av-empty">Nenhum item neste filtro.</li>';
@@ -756,7 +789,8 @@
         <button type="button" class="av-btn nao ${a.ok === 'nao' ? 'on' : ''}" data-action="aval-set" data-fr="${fr}" data-v="nao" aria-pressed="${a.ok === 'nao'}"><kbd>N</kbd> Não de acordo</button>
       </div>
       <label class="fld">Observação da aprovadora<textarea data-avalobs="${fr}|${esc(sel.key)}" rows="2" placeholder="${a.ok === 'nao' ? 'Diga o que precisa ser ajustado' : 'Opcional'}">${esc(a.obs || '')}</textarea></label>
-      <div class="av-nav"><button type="button" class="btn ghost sm" data-action="aval-nav" data-fr="${fr}" data-d="-1" ${pos <= 0 ? 'disabled' : ''}>Anterior</button><button type="button" class="btn ghost sm" data-action="aval-nav" data-fr="${fr}" data-d="1" ${pos >= vis.length - 1 ? 'disabled' : ''}>Próximo</button><span class="hint"><kbd>A</kbd> de acordo · <kbd>N</kbd> não de acordo · <kbd>↑</kbd> <kbd>↓</kbd> navegar · <kbd>Esc</kbd> sai da observação</span></div>`;
+      <div class="av-nav"><button type="button" class="btn ghost sm" data-action="aval-nav" data-fr="${fr}" data-d="-1" ${pos <= 0 ? 'disabled' : ''}>Anterior</button><button type="button" class="btn ghost sm" data-action="aval-nav" data-fr="${fr}" data-d="1" ${pos >= vis.length - 1 ? 'disabled' : ''}>Próximo</button><span class="hint"><kbd>A</kbd> de acordo · <kbd>N</kbd> não de acordo · <kbd>↑</kbd> <kbd>↓</kbd> navegar · <kbd>Esc</kbd> sai da observação</span></div>
+      ${conversaHTML(fr, chaveConv(fr, sel.key))}`;
     return `<div class="av-head"><div><h2>Aval da aprovadora</h2><p>Confira item a item. Para aprovar, todos precisam estar de acordo. Item em desacordo volta para ajuste com a sua observação.</p></div>
         <div class="av-prog"><div class="bar"><i style="width:${(c.sim / c.total) * 100}%"></i><i class="n" style="width:${(c.nao / c.total) * 100}%"></i></div><span>${int(c.sim + c.nao)} de ${int(c.total)} avaliados · ${int(c.sim)} de acordo · ${int(c.nao)} não de acordo</span></div></div>
       <div class="av-tools"><div class="chips" role="group" aria-label="Filtrar itens">${fil.map(([v, t, n]) => `<button type="button" class="chip ${s.avalFiltro === v ? 'on' : ''}" data-action="aval-filtro" data-fr="${fr}" data-v="${v}">${t} · ${int(n)}</button>`).join('')}</div>
@@ -916,7 +950,7 @@
       const todas = s.colunas === 'todos' || r.topicos.length <= 6, cols = todas ? r.topicos : principais;
       return html + `<div class="card" id="sec-cons"><div class="card-head"><h2>Consolidado</h2>${r.topicos.length > 6 ? `<div class="seg" role="group" aria-label="Colunas de tópicos"><button type="button" data-action="f2-colunas" data-v="princ" class="${todas ? '' : 'on'}">Tópicos principais (5)</button><button type="button" data-action="f2-colunas" data-v="todos" class="${todas ? 'on' : ''}">Todos (${int(r.topicos.length)})</button></div>` : ''}</div>
       <div class="tbl-wrap"><table class="fix1"><thead><tr><th>Unidade</th>${avalHead(s)}<th class="num">Qtd alunos</th><th class="num">Ticket médio</th><th class="num">Ticket médio líquido</th>${cols.map((t) => `<th class="num">${esc(t)}</th>`).join('')}</tr></thead><tbody>
-      ${[...r.consolidado, tg].map((c, i, a) => { const tot = i === a.length - 1; return `<tr class="${tot ? 'total' : classeAval('f2', 'u:' + c.unidade)}"><td>${esc(c.unidade)}</td>${tot ? (mostraAval(s) ? '<td></td><td></td>' : '') : avalCells('f2', 'u:' + c.unidade)}<td class="num">${int(c.qtd)}</td><td class="num">${n2(c.ticket)}</td><td class="num">${n2(c.ticketLiquido)}</td>${cols.map((t) => `<td class="num">${n2(c[t])}</td>`).join('')}</tr>`; }).join('')}
+      ${[...r.consolidado, tg].map((c, i, a) => { const tot = i === a.length - 1; return `<tr class="${tot ? 'total' : classeAval('f2', 'u:' + c.unidade)}"><td>${esc(c.unidade)}${tot ? '' : `<span class="cv-marcas" data-cvmark="${esc('f2|u:' + c.unidade)}">${marcasConv(itemDec('f2', 'u:' + c.unidade))}</span>`}</td>${tot ? (mostraAval(s) ? '<td></td><td></td>' : '') : avalCells('f2', 'u:' + c.unidade)}<td class="num">${int(c.qtd)}</td><td class="num">${n2(c.ticket)}</td><td class="num">${n2(c.ticketLiquido)}</td>${cols.map((t) => `<td class="num">${n2(c[t])}</td>`).join('')}</tr>`; }).join('')}
       </tbody></table></div>
       <p class="small muted" style="margin-top:8px">Valores com o sinal do razão (receita negativa, deduções positivas), igual à planilha do resumo.</p></div>`;
     }
@@ -935,7 +969,8 @@
         `<tr class="total"><td>Total</td><td class="num">${int(un.totalBloco[bl].qtd)}</td><td class="num">${n2(un.totalBloco[bl].ticket)}</td>${r.topicos.map((x) => `<td class="num">${n2(un.totalBloco[bl].valores[x])}</td>`).join('')}<td class="num">${n2(un.totalBloco[bl].ticketLiquido)}</td></tr>`
         : FAT.resumo.TIPOS_ALUNO.map((x) => `<tr><td>${esc(x)}</td><td class="num">${int(un.totalBloco[x].qtd)}</td><td class="num">${n2(un.totalBloco[x].ticket)}</td>${r.topicos.map((k) => `<td class="num">${n2(un.totalBloco[x].valores[k])}</td>`).join('')}<td class="num">${n2(un.totalBloco[x].ticketLiquido)}</td></tr>`).join('') +
         `<tr class="total"><td>Total da unidade</td><td class="num">${int(un.total.qtd)}</td><td class="num">${n2(un.total.ticket)}</td>${r.topicos.map((k) => `<td class="num">${n2(un.total.valores[k])}</td>`).join('')}<td class="num">${n2(un.total.ticketLiquido)}</td></tr>`}
-      </tbody></table></div>`}</div>`;
+      </tbody></table></div>`}
+      <div class="box aberto conv-box"><div class="box-t">Conversa sobre a unidade ${esc(un.unidade)}</div>${conversaHTML('f2', 'u:' + un.unidade)}</div></div>`;
   }
 
   // Quadro das abas de unidade da planilha: alunos, ticket e receita, bruto e líquido, por semestre.
@@ -1444,6 +1479,11 @@
       case 'f1-limpar': f1.reports = {}; if (!R.ativo) f1.res = null; render(); break;
       case 'f1-filtro': f1.filtro = el.dataset.v; render(); break;
       case 'f1-cel': f1.filial = el.dataset.f; f1.dia = el.dataset.d; f1.filtro = 'todas'; f1.busca = ''; irAba('f1', 'pend'); render(); document.getElementById('sec-pend')?.scrollIntoView({ block: 'start' }); break;
+      case 'conv-ajuda': { const fr = el.dataset.fr, k = el.dataset.k; conversar(fr, k, { ajuda: { [k]: !temAjuda(itemDec(fr, k)) } }); break; }
+      case 'conv-enviar': { const fr = el.dataset.fr, k = el.dataset.k, tx = document.querySelector(`textarea[data-convtx="${CSS.escape(fr + '|' + k)}"]`), t = tx ? tx.value.trim() : '';
+        if (!t) { toast('Escreva o comentário antes de enviar.'); if (tx) tx.focus(); break; }
+        conversar(fr, k, { comentarios: { [k]: t } }); break; }
+      case 'conv-remover': { const fr = el.dataset.fr, k = el.dataset.k; if (confirm('Remover este comentário?')) conversar(fr, k, { comentarios: { [k]: { remover: el.dataset.id } } }); break; }
       case 'f1-op': { if (ev.target.closest('input, select, textarea, button, a, label')) break; f1.op = f1.op === el.dataset.id ? '' : el.dataset.id; render(); break; }
       case 'f1-op-fechar': f1.op = ''; render(); break;
       case 'f1-op-nav': { const l = listaPend(f1.res), i = l.findIndex((p) => p.idOp === f1.op), n = l[i + Number(el.dataset.d)]; if (n) { f1.op = n.idOp; render(); const tr = document.querySelector(`tr[data-id="${CSS.escape(n.idOp)}"]`); if (tr) tr.scrollIntoView({ block: 'nearest' }); } break; }
@@ -1608,10 +1648,35 @@
   });
 
   $main.addEventListener('keydown', (ev) => {
+    if (ev.target.dataset && ev.target.dataset.convtx && ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); const b = ev.target.parentNode.querySelector('[data-action="conv-enviar"]'); if (b) b.click(); return; }
     const d = ev.target.closest('.drop');
     if (d && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); d.click(); }
   });
 
+  // Grava ajuda ou comentário na hora (não espera o agendamento) e atualiza só o que mostra a conversa.
+  async function conversar(fr, k, corpo) {
+    const s = state[fr];
+    if (!convLigada(fr)) { toast('A conversa funciona só no portal compartilhado, com login.'); return; }
+    const bts = document.querySelectorAll(`.conv[data-conv-k="${CSS.escape(fr + '|' + k)}"] button`); bts.forEach((b) => { b.disabled = true; });
+    try {
+      await salvarPendentes();
+      const r = await R.api('PATCH', 'conferencias?id=' + encodeURIComponent(s.id), corpo);
+      const v = r && r.decisoes ? r.decisoes[k] : undefined;
+      const d = s.decisoes[k] || (s.decisoes[k] = {});
+      if (v === null) { delete d.ajuda; delete d.comentarios; }
+      else if (v) { if (v.ajuda) d.ajuda = v.ajuda; else delete d.ajuda; d.comentarios = v.comentarios || []; }
+      atualizaConv(fr, k);
+      if (corpo.comentarios && typeof corpo.comentarios[k] === 'string') toast('Comentário enviado.');
+    } catch (e) { toast('Não consegui gravar: ' + e.message); bts.forEach((b) => { b.disabled = false; }); }
+  }
+  function atualizaConv(fr, k, soDecisao) {
+    const id = CSS.escape(fr + '|' + k), d = itemDec(fr, k);
+    document.querySelectorAll(`[data-decpor="${id}"]`).forEach((x) => { x.innerHTML = decPorTxt(d); });
+    if (soDecisao) { if (fr === 'f1' && state.f1.res) atualizaAndamento('f1'); return; }
+    document.querySelectorAll(`[data-cvmark="${id}"]`).forEach((x) => { x.innerHTML = marcasConv(d); });
+    document.querySelectorAll(`.conv[data-conv-k="${id}"]`).forEach((x) => { x.outerHTML = conversaHTML(fr, k); });
+    if (state[fr].res) atualizaAndamento(fr);
+  }
   function aplicarBind(el) {
     const partes = el.dataset.bind.split('.');
     let o = state; partes.slice(0, -1).forEach((p) => { o = o[p]; });

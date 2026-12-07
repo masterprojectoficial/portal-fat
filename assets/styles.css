@@ -603,3 +603,30 @@ th.ck input, td.ck input { width: 16px; height: 16px; cursor: pointer; }
 .g-abas b, .f3-lista b { color: var(--navy-dd); font-size: 13.5px; }
 .g-abas span, .f3-lista span { font-size: 12.5px; color: var(--muted); }
 @media (max-width: 900px) { .etapas.abas6 { grid-template-columns: repeat(2, minmax(0, 1fr)); } .g-abas, .f3-lista { grid-template-columns: 1fr 1fr; } .drawer { top: 0; } }
+
+/* 2.0: conversa por item (quem decidiu, Preciso de ajuda, comentários) */
+.cv-marcas { display: inline-flex; gap: 4px; margin-left: 6px; vertical-align: middle; }
+.cv-marcas:empty { display: none; }
+.cv-ic { display: inline-flex; align-items: center; gap: 2px; font: 600 11px/1 var(--sans, inherit); border-radius: 9px; padding: 2px 6px; white-space: nowrap; }
+.cv-ic.aj { background: #fdf0e3; color: #a85f14; border: 1px solid #f1cfa8; padding: 2px 5px; }
+.cv-ic.cm { background: #e8eef5; color: #01314f; }
+.cv-ic svg { width: 12px; height: 12px; }
+.chip .cv-ic { margin-right: 4px; padding: 0 4px; }
+.dec-por { color: var(--muted, #5b6b7b); margin: 2px 0 0; }
+.dec-por:empty { display: none; }
+.conv { margin-top: 16px; border-top: 1px solid var(--line, #e3e8ee); padding-top: 14px; display: grid; gap: 10px; }
+.conv-aj { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.btn.aj-on { background: #fdf0e3; color: #a85f14; border: 1px solid #d28027; }
+.conv-t { font-weight: 600; font-size: 13px; color: #00162e; }
+.conv-lista { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; max-height: 320px; overflow: auto; }
+.conv-lista li { background: #f5f7fa; border: 1px solid var(--line, #e3e8ee); border-radius: 8px; padding: 8px 10px; }
+.conv-lista li.meu { background: #fff; border-left: 3px solid #d28027; }
+.conv-q { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 12px; }
+.conv-q span, .conv-q time { color: var(--muted, #5b6b7b); }
+.conv-q .conv-rm { margin-left: auto; background: none; border: 0; padding: 0; color: var(--bad, #b42318); font-size: 12px; cursor: pointer; text-decoration: underline; }
+.conv-lista p { margin: 4px 0 0; white-space: pre-wrap; word-break: break-word; font-size: 13px; }
+.conv-novo { display: flex; gap: 8px; align-items: flex-end; }
+.conv-novo textarea { flex: 1; min-height: 44px; resize: vertical; }
+.conv-off { background: #f5f7fa; border: 1px dashed var(--line, #d5dce4); border-radius: 8px; padding: 8px 10px; color: var(--muted, #5b6b7b); margin: 0; }
+.av-panel .conv { margin-top: 4px; }
+.conv-box .conv { border-top: 0; margin-top: 0; padding-top: 4px; }
