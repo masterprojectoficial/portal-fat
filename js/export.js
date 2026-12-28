@@ -120,5 +120,38 @@
     XLSX.writeFile(wb, `Resumo_de_Topicos_${meta.competencia}.xlsx`);
   }
 
-  FAT.exportar = { conferencia, reprocessamento, resumo, dataBR };
+  // Frente 3: a base no layout da aba "Rel de Faturamento" (aviso na linha 1, cabeçalho na linha 2), mais as exceções e os totais.
+  function linhasConsolidada(res, ajustes) {
+    const F = FAT.consolidada, C = F.C, datas = F.DATAS.map((n) => C[n]);
+    const fmt = {}; datas.forEach((j) => { fmt[j] = 'dd/mm/yyyy'; }); fmt[C.DATA_COMPETENCIA] = 'mm/yyyy';
+    ['VALOR', 'VALOR_BRUTO', 'VALOR_BOLSA', 'DEDUCAO_FIES', 'VALOR_PCLD'].forEach((n) => { fmt[C[n]] = '#,##0.00'; });
+    const pares = Object.entries(fmt).map(([j, z]) => [Number(j), z]);
+    const corpo = F.aplicar(res, ajustes).map((L) => { const r = L.slice(); pares.forEach(([j, z]) => { if (typeof r[j] === 'number') r[j] = { v: r[j], t: 'n', z }; }); return r; });
+    return [F.LAYOUT.map((n) => (F.PARCIAIS.includes(n) ? 'N/ PREENCHE COMPLETO' : null)), F.LAYOUT.slice(), ...corpo];
+  }
+  function consolidada(res, ajustes) {
+    const XLSX = root.XLSX, F = FAT.consolidada, C = F.C, wb = XLSX.utils.book_new(), aj = ajustes || {}, t = res.resumo.totais;
+    const ws = XLSX.utils.aoa_to_sheet(linhasConsolidada(res, aj), { dense: true });
+    ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 1, c: 0 }, e: { r: res.linhas.length + 1, c: F.LAYOUT.length - 1 } }) };
+    ws['!cols'] = F.LAYOUT.map((n) => ({ wch: n === 'DESCRICAO' || n === 'NOME_ALUNO' ? 34 : Math.max(12, n.length + 2) }));
+    XLSX.utils.book_append_sheet(wb, ws, 'Rel de Faturamento');
+    XLSX.utils.book_append_sheet(wb, sheet(res.itens, [
+      { titulo: 'Situação', v: (i) => (F.faltaNoItem(i, aj[i.id]).length ? 'A resolver' : 'Resolvida') }, { titulo: 'Motivo', v: (i) => Object.keys(i.motivos).map((k) => F.MOTIVOS[k]).join(' · '), largura: 26 },
+      { titulo: 'Detalhe', v: (i) => Object.values(i.motivos).join(' '), largura: 70 }, { titulo: 'Cobrança', v: 'cobranca' }, { titulo: 'Aluno', v: 'aluno' }, { titulo: 'Nome', v: 'nome', largura: 34 },
+      { titulo: 'Unidade', v: 'unidade', largura: 18 }, { titulo: 'Origem', v: 'origem' }, { titulo: 'Linhas', v: (i) => i.idx.length }, { titulo: 'Valor', v: 'valor' },
+      ...[['Nota informada', 'nota'], ['Classificação informada', 'classe'], ['Conta informada', 'conta'], ['Observação', 'obs']].map(([titulo, k]) => ({ titulo, v: (i) => (aj[i.id] || {})[k] || '', largura: 24 })),
+    ]), 'Exceções');
+    const finais = new Map(); F.aplicar(res, aj).forEach((L) => { const k = L[C['CLASSIFICAÇÃO TD']], g = finais.get(k) || [k, 0, 0]; g[1]++; g[2] += L[C.VALOR]; finais.set(k, g); });
+    XLSX.utils.book_append_sheet(wb, aoaSheet([['Base consolidada - prévia, sem aprovação'], ['Competência', res.competencia], [], ['', 'Linhas', 'Valor'], ['Automáticas', t.automaticas, t.valorAuto], ['Manuais', t.manuais, t.valorManual], ['Total', t.linhas, t.valor], [], ['Classificação', 'Linhas', 'Valor'], ...[...finais.values()].sort((a, b) => b[1] - a[1]).map(([a, b, v]) => [a, b, Math.round(v * 100) / 100])], [38, 12, 18]), 'Totais');
+    XLSX.writeFile(wb, `Base_Consolidada_${res.competencia}_previa.xlsx`, { compression: true });
+  }
+  // Modelo em branco dos lançamentos manuais, com as colunas da base do ano.
+  function modeloManuais() {
+    const XLSX = root.XLSX, F = FAT.consolidada, wb = XLSX.utils.book_new();
+    const cab = F.LAYOUT.slice(0, F.C['CONSIDERA?']).concat('CONTA CONTABIL');
+    XLSX.utils.book_append_sheet(wb, aoaSheet([cab], cab.map((n) => Math.max(12, n.length + 2))), 'Manuais');
+    XLSX.writeFile(wb, 'Modelo_Lancamentos_Manuais.xlsx');
+  }
+
+  FAT.exportar = { conferencia, reprocessamento, resumo, consolidada, linhasConsolidada, modeloManuais, dataBR };
 })(typeof window !== 'undefined' ? window : globalThis);

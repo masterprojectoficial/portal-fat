@@ -870,3 +870,7 @@ body.dens-comp td select, body.dens-comp td input { min-height: 26px; padding: 1
   body.menu-cel .side .grp { display: block; }
   .crumbs #crumbsSt, .crumbs .salvo { display: none; }
 }
+/* Frente 3: valores em reais inteiros na mesma linha */
+.k-rs .kpi .v { font-size: 18px; white-space: nowrap; }
+.tb-cc td, .tb-cc th { padding-left: 6px; padding-right: 6px; }
+.tb-cc input[type=text], .tb-cc select { padding-left: 8px; padding-right: 8px; }

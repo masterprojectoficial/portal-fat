@@ -73,11 +73,17 @@ Enquanto uma frente está com a aprovadora, ninguém reprocessa nem muda as deci
 - Check razão x resumo e alunos BI x resumo, mais as exceções (sem aluno, fora das unidades, contas sem tópico).
 - Saídas (após aprovação): relatório final em HTML e Excel com consolidado, check e uma aba por unidade.
 
-**Frente 3 - Base Consolidada**: aguarda o Lyceum v10, sem prazo definido.
+**Frente 3 - Base Consolidada** (primeira versão)
+- Entradas: a base do mês (arquivo Fat_ctb) e, se houver, os lançamentos manuais. O arquivo do ano inteiro não entra na tela.
+- Preenche CONSIDERA?, CONTA CONTABIL, OBSERVAÇÃO GERAL, CONTÉM NF?, NF e CLASSIFICAÇÃO TD. O que não tem regra segura sai como "A CONFERIR" e vira exceção.
+- A conta contábil vem da tabela em "Regras e parâmetros > Contas da base consolidada".
+- Saída: Excel no layout da aba `Rel de Faturamento`, como prévia sem aprovação.
+- A base roda só no navegador e **não fica salva**, nem na versão compartilhada. Fechar ou recarregar a página apaga tudo.
+- Regras, acerto medido e o que falta decidir: `docs/frente-3-base-consolidada.md`.
 
 ## Regras e parâmetros
 
-Tudo que é regra fica na tela "Regras e parâmetros": regras de justificativa, classificação dos tipos de operação, unidades e filiais, tópicos e percentuais de ISS/PDD. O time ajusta sem depender de desenvolvimento.
+Tudo que é regra fica na tela "Regras e parâmetros": regras de justificativa, classificação dos tipos de operação, unidades e filiais, tópicos, percentuais de ISS/PDD e contas da base consolidada. O time ajusta sem depender de desenvolvimento.
 
 Os parâmetros ficam salvos no navegador. Para levar para outra máquina, use "Exportar parâmetros" e depois "Importar parâmetros" lá. O histórico de aprovações também fica no navegador.
 

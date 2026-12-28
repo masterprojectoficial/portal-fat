@@ -50,7 +50,7 @@
     uploadAlvo: 'f1',
     usuarios: { nome: '', email: '', papel: 'ambos' },
     filaVer: 'minha',
-    f3aba: 'visao',
+    f3: { comp: mesAnterior(), reports: {}, res: null, ajustes: {}, aba: 'visao', filtro: 'todas', motivo: '', origem: '', unidade: '', busca: '', item: '', selec: new Set(), loteClasse: '', sujo: false },
     dens: lerPref('fat.dens') === 'comp' ? 'comp' : 'conf',
     hist: { f: 'todos', frente: '', busca: '', ver: null },
     usrFiltro: { f: 'todos', papel: '', busca: '', ver: '' },
@@ -154,7 +154,7 @@
     const box = document.getElementById('userbox'); if (!box) return;
     const PAP = { admin: 'administradora', executora: 'executora', aprovadora: 'aprovadora', ambos: 'executa e aprova' };
     const ini = R.me.nome.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0].toUpperCase()).join('');
-    box.innerHTML = `<div class="me"><span class="av" aria-hidden="true">${esc(ini)}</span><span class="me-tx"><b>${esc(R.me.nome)}</b><small>${PAP[R.me.papel] || ''}</small></span></div><div class="me-links"><a href="#senha">Trocar senha</a><a href="#" data-sair>Sair</a></div><div class="foot">Master Project · versão 2.1.0</div>`;
+    box.innerHTML = `<div class="me"><span class="av" aria-hidden="true">${esc(ini)}</span><span class="me-tx"><b>${esc(R.me.nome)}</b><small>${PAP[R.me.papel] || ''}</small></span></div><div class="me-links"><a href="#senha">Trocar senha</a><a href="#" data-sair>Sair</a></div><div class="foot">Master Project · versão 2.2.0</div>`;
     box.querySelector('[data-sair]').addEventListener('click', (e) => { e.preventDefault(); salvarPendentes().finally(R.sair); });
     if (R.me.papel === 'admin') document.getElementById('navUsuarios').classList.remove('hidden');
   }
@@ -183,7 +183,7 @@
   // Menu: item da rota acesa, subitens (rotina da Frente 1, seções de Regras) e bolinha da situação de cada conferência.
   const ROT_NOME = (r) => (r === 'Baixa' ? 'Baixas' : 'Faturamento');
   const rotinaAberta = () => (state.f1.res ? state.f1.res.rotina || state.f1.rotina : state.f1.rotina);
-  const REGRAS_ABAS = ['regras', 'tipos', 'filiais', 'topicos', 'unidades', 'ajustes'];
+  const REGRAS_ABAS = ['regras', 'tipos', 'filiais', 'topicos', 'unidades', 'ajustes', 'contas'];
   function atualizaMenu(r) {
     const f1 = state.f1, rot = f1.pedido || rotinaAberta();
     document.querySelectorAll('.side a[data-route]').forEach((a) => {
@@ -196,7 +196,7 @@
     });
     document.querySelectorAll('.side .nv-grupo').forEach((g) => g.classList.toggle('ativo', g.dataset.grupo === r));
     const ponto = (el, s, vale) => { const st = vale && s.res ? s.fluxo.status : 'vazio'; el.className = 'dot st-' + st; el.title = st === 'vazio' ? 'Sem conferência aberta' : STATUS_FLUXO[st][1]; };
-    document.querySelectorAll('.side [data-dot]').forEach((el) => { const k = el.dataset.dot; if (k === 'f2') ponto(el, state.f2, true); else ponto(el, f1, k === 'f1-' + rotinaAberta()); });
+    document.querySelectorAll('.side [data-dot]').forEach((el) => { const k = el.dataset.dot; if (k === 'f2') ponto(el, state.f2, true); else if (k === 'f3') { el.className = 'dot st-' + (state.f3.res ? 'rascunho' : 'vazio'); el.title = state.f3.res ? 'Em conferência, só neste navegador' : 'Sem base aberta'; } else ponto(el, f1, k === 'f1-' + rotinaAberta()); });
   }
   function render() {
     const r = ROTAS[state.rota] ? state.rota : 'inicio';
@@ -215,7 +215,8 @@
     const fr = r === 'frente1' ? 'f1' : r === 'frente2' ? 'f2' : null, s = fr && state[fr];
     const det = s && s.res ? ' · ' + (fr === 'f1' ? (s.rotina === 'Baixa' ? 'Baixas' : 'Faturamento') + ' · ' : '') + compBR(s.competencia) : '';
     tx.innerHTML = (sec ? `<span class="muted">${esc(sec)}</span><span class="sep" aria-hidden="true">/</span>` : '') + `<b>${esc(tit)}${esc(det)}</b>`;
-    st.innerHTML = s ? pillFluxo(s) : '';
+    if (r === 'frente3' && state.f3.res) tx.querySelector('b').textContent += ' · ' + compBR(state.f3.res.competencia);
+    st.innerHTML = s ? pillFluxo(s) : r === 'frente3' && state.f3.res ? pill('info', 'Em conferência') : '';
   }
   // Subrotas do menu: #frente1/fat, #frente1/bx e #regras/<seção>.
   // A Frente 1 guarda uma conferência por vez: pedir a outra rotina não descarta a aberta, só mostra o aviso.
@@ -344,7 +345,8 @@
       if (st === 'em_aprovacao') { const c = contagemAval(k); return { ...b, prog: [c.sim + c.nao, c.total, c.nao], papel: 'aprov', cls: 'q-aprov', tag: pill('warn', 'Aguardando aprovação'), quem: s.valPor + ' (aprovadora)', desde: f.envio.em, prox: `Dar o aval: ${int(c.sim + c.nao)} de ${int(c.total)} itens avaliados`, acao: 'Avaliar' }; }
       return { ...b, prog: [contagemAval(k).total, contagemAval(k).total, 0], papel: 'fim', cls: 'q-ok', tag: pill('ok', 'Aprovado'), quem: f.aprovacao.por + ' (aprovou)', desde: f.aprovacao.em, prox: 'Baixar o relatório final', acao: 'Ver resultado' };
     });
-    out.push({ k: 'f3', rota: 'frente3', nome: 'Base Consolidada', n: 'Frente 3', det: 'sem prazo', papel: 'bloq', cls: '', tag: pill('mute', 'Aguarda Lyceum v10'), quem: '-', desde: '-', prox: 'Começa depois da atualização do Lyceum', acao: 'Ver' });
+    const p3 = f3Prog(), r3 = state.f3.res;
+    out.push({ k: 'f3', rota: 'frente3', nome: 'Base Consolidada', n: 'Frente 3', det: compBR(r3 ? r3.competencia : state.f3.comp), papel: 'exec', cls: 'q-exec', tag: r3 ? pill('info', 'Em conferência') : pill('mute', 'Aguardando arquivos'), quem: r3 ? 'aberta só neste navegador' : 'executora', desde: '-', prog: r3 ? [p3.feitas, p3.total, 0] : null, prox: !r3 ? 'Subir a base do mês e processar' : p3.faltam ? `Resolver ${int(p3.faltam)} exceções` : 'Baixar a prévia em Excel', acao: r3 ? 'Continuar' : 'Abrir' });
     return out;
   }
 
@@ -586,6 +588,7 @@
         <li>Toda aprovação e devolução fica registrada no histórico, com quem fez e quando.</li>
       </ul></div>
       <div class="card"><div class="card-head"><h2>Dúvidas comuns</h2></div><dl class="g-faq">
+        <dt>A Frente 3 (Base Consolidada) segue o mesmo fluxo?</dt><dd>Nesta primeira versão, não por inteiro. Ela lê a base do mês, preenche as colunas e mostra as exceções, mas roda só no navegador: não fica salva e ainda não vai para aprovação. O Excel sai como prévia.</dd>
         <dt>Esqueci a senha ou fui bloqueada.</dt><dd>Depois de 5 senhas erradas o acesso fica bloqueado por 15 minutos. A administradora pode gerar uma nova senha temporária na tela "Usuários".</dd>
         <dt>A tela não mostra o que a outra pessoa acabou de fazer.</dt><dd>Clique em "Atualizar" na fila de trabalho ou troque de página no menu: o portal busca a situação mais recente.</dd>
         <dt>Preciso corrigir algo depois de aprovado.</dt><dd>Suba os relatórios de novo e processe: começa uma conferência nova, que passa pelo mesmo fluxo. A aprovada continua no histórico.</dd>
@@ -1112,41 +1115,268 @@
   }
 
   // ======================================================== FRENTE 3
-  const ABAS_F3 = [['visao', 'Visão geral', 'o que a frente faz'], ['lanc', 'Lançamentos manuais', 'pela chave de cobrança'], ['regras', 'Regras aplicadas', 'classificações especiais'], ['aprov', 'Aprovação', 'mesmo fluxo das frentes 1 e 2'], ['rel', 'Relatórios', 'base para o fiscal e a auditoria']];
-  function vFrente3() {
-    const aba = ABAS_F3.some(([id]) => id === state.f3aba) ? state.f3aba : 'visao';
-    const cartoes = (lista) => `<div class="f3-lista">${lista.map(([t, d]) => `<div><b>${esc(t)}</b><span>${esc(d)}</span></div>`).join('')}</div>`;
-    let corpo = '';
-    if (aba === 'visao') corpo = `<div class="alert warn"><div><b>Esta frente começa depois da atualização do Lyceum (v10).</b>A parte fiscal e a emissão de NF podem mudar com a nova versão. Atualizamos o cronograma quando os dados estiverem disponíveis.</div></div>
-      <div class="card"><div class="card-head"><h2>O que esta frente vai fazer</h2></div>
-        <div class="tbl-wrap"><table><tbody>
-          <tr><td style="width:36px" class="muted">1</td><td>Ler a base única (Protheus + Lyceum) já usada nas frentes 1 e 2, sem colagem de relatórios.</td></tr>
-          <tr><td class="muted">2</td><td>Preencher os lançamentos manuais pela chave de cobrança: nome, nº do aluno, situação e pagante/FIES.</td></tr>
-          <tr><td class="muted">3</td><td>Tratar as classificações especiais: vestibular, clínicas, outras receitas, programas de bolsas e períodos anteriores.</td></tr>
-          <tr><td class="muted">4</td><td>Classificar cobrança zerada x regular para emissão de NF e consolidar a base pronta para a auditoria.</td></tr>
-          <tr><td class="muted">5</td><td>Liberar a base para o fiscal (Bianca) após a aprovação da Raquel.</td></tr>
-        </tbody></table></div></div>
-      <div class="card"><div class="card-head"><h2>Dependências</h2></div>
-        <p>Atualização do Lyceum para a versão 10 · Base única da Frente 2 · Definição com o fiscal sobre a vinculação cobrança x NF.</p>
-        <p class="muted small" style="margin-top:8px">Time: Raquel (aprova) · Bianca (fiscal) · Master Project (execução)</p></div>`;
-    if (aba === 'lanc') corpo = `<div class="card"><div class="card-head"><h2>Lançamentos manuais</h2>${pill('mute', 'Disponível depois do Lyceum v10')}</div>
-      <p class="muted" style="margin-bottom:12px">A área de trabalho desta frente: cada lançamento manual recebe os dados do aluno pela chave de cobrança. Os filtros e o painel de detalhe seguem o mesmo padrão da aba Pendências da Frente 1.</p>
-      <div class="tbl-wrap"><table><thead><tr><th>Chave de cobrança</th><th>Aluno</th><th>Nº do aluno</th><th>Situação</th><th>Pagante ou FIES</th><th>Classificação</th><th class="num">Valor</th></tr></thead><tbody><tr><td colspan="7"><div class="empty">Os lançamentos aparecem aqui quando a base única estiver disponível.</div></td></tr></tbody></table></div></div>`;
-    if (aba === 'regras') corpo = `<div class="card"><div class="card-head"><h2>Classificações especiais</h2><a class="btn ghost sm" href="#regras">Regras e parâmetros</a></div>
-      <p class="muted" style="margin-bottom:14px">Cada classificação vai virar uma regra em Regras e parâmetros, como nas frentes 1 e 2, ajustável pelo time sem depender de desenvolvimento.</p>
-      ${cartoes([['Vestibular', 'Receitas do processo seletivo.'], ['Clínicas', 'Atendimentos das clínicas.'], ['Outras receitas', 'O que não é mensalidade.'], ['Programas de bolsas', 'Descontos e bolsas por programa.'], ['Períodos anteriores', 'Cobranças de competências passadas.'], ['Cobrança zerada x regular', 'Define o que vai para a emissão de NF.']])}</div>`;
-    if (aba === 'aprov') corpo = `<div class="card"><div class="card-head"><h2>Aprovação</h2>${pill('mute', 'Mesmo fluxo das frentes 1 e 2')}</div>
-      <ol class="tl"><li class="info"><span class="tl-pt" aria-hidden="true"></span><div><b>Master Project envia a base consolidada</b><p>Depois de preencher os lançamentos manuais e aplicar as classificações.</p></div></li>
-        <li class="info"><span class="tl-pt" aria-hidden="true"></span><div><b>Raquel dá o aval e aprova ou devolve</b><p>Item a item, como nas outras frentes. A devolução volta para ajuste com as observações.</p></div></li>
-        <li class="ok"><span class="tl-pt" aria-hidden="true"></span><div><b>Base liberada para o fiscal (Bianca)</b><p>Só depois da aprovação.</p></div></li></ol></div>`;
-    if (aba === 'rel') corpo = `<div class="card"><div class="card-head"><h2>Relatórios</h2>${pill('mute', 'Liberados após a aprovação')}</div>
-      <p class="muted" style="margin-bottom:14px">Como nas outras frentes, o resultado só sai depois da aprovação.</p>
-      ${cartoes([['Base consolidada (Excel)', 'Pronta para a auditoria.'], ['Relatório final', 'Com o carimbo da aprovação e o trâmite.'], ['Liberação para o fiscal', 'Base para a emissão de NF.']])}
-      <div class="btns" style="margin-top:14px"><button class="btn" disabled>Baixar base consolidada</button><button class="btn ghost" disabled>Abrir relatório</button></div></div>`;
-    return cabecalho('Frente 3', 'Base Consolidada de Faturamento', '', `<div>${pill('warn', 'Aguarda Lyceum v10')}</div>`) +
-      `<nav class="etapas" role="tablist" aria-label="Assuntos da frente">${ABAS_F3.map(([id, nome, sub]) => `<button type="button" role="tab" class="et ${id === aba ? 'on' : ''}" data-action="f3-aba" data-v="${id}" aria-selected="${id === aba}"><b>${esc(nome)}</b><small>${esc(sub)}</small></button>`).join('')}</nav>
-      <section class="andamento" aria-label="Andamento"><span class="pill warn">Aguardando</span><div class="and-meio"><b>Começa depois da atualização do Lyceum (v10)</b><span class="and-falta">As abas mostram o que vai existir.</span></div></section>` + corpo;
+  // A base roda e fica só no navegador: nada desta frente é gravado no portal nesta versão.
+  const F3 = FAT.consolidada;
+  const F3_ARQS = [['mes', 'Base do mês (Fat_ctb)'], ['manuais', 'Lançamentos manuais do mês', true]];
+  const ABAS_F3 = [['visao', 'Visão geral'], ['exc', 'Exceções'], ['regras', 'Regras aplicadas'], ['aprov', 'Aprovação'], ['rel', 'Relatórios']];
+  const f3Falta = (it) => F3.faltaNoItem(it, state.f3.ajustes[it.id]);
+  const f3Prog = () => { const l = state.f3.res ? state.f3.res.itens : [], feitas = l.filter((it) => !f3Falta(it).length).length; return { feitas, total: l.length, faltam: l.length - feitas }; };
+  const f3Aba = () => (ABAS_F3.some(([id]) => id === state.f3.aba) ? state.f3.aba : 'visao');
+  const f3Unidade = (u) => (config.filiais[u] ? nomeFilial(u) : u || '(sem unidade)');
+  const f3Motivos = (it) => Object.keys(it.motivos).map((k) => pill(k === 'sem_nota' ? 'bad' : 'warn', F3.MOTIVOS[k])).join(' ');
+  function f3Resposta(it) {
+    const a = state.f3.ajustes[it.id] || {}, t = [];
+    if (a.nota) t.push('Nota ' + a.nota); else if (a.classe) t.push(a.classe);
+    if (a.conta && it.motivos.conta) t.push('Conta ' + a.conta);
+    if (a.ciente && it.motivos.aluno) t.push('Dados do aluno na planilha');
+    return t.join(' · ');
   }
+  const F3_VISAO = { faltam: 'A resolver', feitas: 'Resolvidas' };
+  function f3Lista() {
+    const s = state.f3; let l = s.res.itens;
+    if (s.filtro === 'faltam') l = l.filter((it) => f3Falta(it).length);
+    if (s.filtro === 'feitas') l = l.filter((it) => !f3Falta(it).length);
+    if (s.motivo) l = l.filter((it) => it.motivos[s.motivo]);
+    if (s.origem) l = l.filter((it) => it.origem === s.origem);
+    if (s.unidade) l = l.filter((it) => it.unidade === s.unidade);
+    if (s.busca) { const b = s.busca.toLowerCase(); l = l.filter((it) => `${it.cobranca} ${it.aluno} ${it.nome}`.toLowerCase().includes(b)); }
+    return l;
+  }
+  function f3Limpar() { Object.assign(state.f3, { filtro: 'todas', motivo: '', origem: '', unidade: '', busca: '' }); }
+  function f3Chips() {
+    const s = state.f3, p = f3Prog();
+    return [['todas', 'Todas', p.total], ['faltam', 'A resolver', p.faltam], ['feitas', 'Resolvidas', p.feitas]].map(([v, t, n]) => `<button type="button" class="chip ${s.filtro === v ? 'on' : ''} ${v === 'faltam' ? 'chip-dec' : ''}" data-action="f3-filtro" data-v="${v}">${t} · ${int(n)}</button>`).join('');
+  }
+  function f3Ativos(l) {
+    const s = state.f3, at = [];
+    if (F3_VISAO[s.filtro]) at.push(['filtro', F3_VISAO[s.filtro]]);
+    if (s.motivo) at.push(['motivo', F3.MOTIVOS[s.motivo]]);
+    if (s.origem) at.push(['origem', s.origem]);
+    if (s.unidade) at.push(['unidade', f3Unidade(s.unidade)]);
+    if (s.busca) at.push(['busca', `"${s.busca}"`]);
+    const conta = `<span class="conta">${int(l.length)} de ${int(s.res.itens.length)} exceção(ões)</span>`;
+    if (!at.length) return conta;
+    return `<span class="small muted">Filtrando por</span>${at.map(([k, t]) => `<button type="button" class="chip f" data-action="f3-tirar" data-k="${k}" aria-label="Tirar o filtro ${esc(t)}">${esc(t)} <span aria-hidden="true">×</span></button>`).join('')}<button type="button" class="lnk" data-action="f3-limpar-filtros">Limpar tudo</button>${conta}`;
+  }
+
+  // Cabeçalho no mesmo esqueleto das Frentes 1 e 2: título, quatro passos, faixa de quem é a vez e abas.
+  function f3Cab() {
+    const s = state.f3, r = s.res, p = f3Prog(), exec = podeExecutar();
+    const passos = [
+      ['Arquivos', r ? ['ok', 'Carregados'] : ['agora', 'Suba e processe'], 'rel'],
+      ['Conferência', !r ? ['fut', 'Depois dos arquivos'] : p.faltam ? ['agora', `Faltam ${int(p.faltam)} exceções`] : ['ok', 'Exceções resolvidas'], 'exc'],
+      ['Aprovação', ['fut', 'Na próxima versão'], 'aprov'],
+      ['Relatório final', r ? ['fut', 'Prévia em Excel liberada'] : ['fut', 'Depois da conferência'], 'rel'],
+    ].map(([t, [c, info], aba], i) => `<li><button type="button" class="ps ps-${c}" ${r ? `data-action="f3-aba" data-v="${aba}"` : 'disabled'} ${c === 'agora' ? 'aria-current="step"' : ''}><span class="bola" aria-hidden="true">${c === 'ok' ? '✓' : i + 1}</span><span class="ps-tx"><b>${t}</b><small>${esc(info)}</small></span></button></li>`).join('');
+    const B = (t, a) => `<button type="button" class="btn p" ${a}>${t}</button>`;
+    let tit = 'Sua vez.', det, bar = '', bt = '';
+    if (!exec) { tit = 'Com a executora.'; det = 'Ela sobe a base do mês e confere as exceções no computador dela.'; }
+    else if (!r && s.reports.mes) { det = 'Base do mês carregada. Confira a competência e processe.'; bt = B('Processar a base', 'data-action="f3-processar"'); }
+    else if (!r) { det = 'Escolha a competência, suba a base do mês e processe.'; bt = B('Escolher arquivos', 'data-action="upload" data-alvo="f3"'); }
+    else { bar = p.total ? barraProg(p.feitas, p.total) : ''; det = p.total ? `${int(p.feitas)} de ${int(p.total)} exceções resolvidas.` : 'Nenhuma exceção nesta base.'; bt = p.faltam ? B('Resolver a próxima', 'data-action="f3-proxima"') : B('Baixar a prévia em Excel', 'data-action="f3-exportar"'); }
+    const como = `<details class="vez-como"><summary>Como fazer</summary><ol><li>Suba a base do mês (arquivo Fat_ctb) e, se tiver, os lançamentos manuais. O arquivo do ano inteiro não entra aqui.</li><li>O portal preenche a conta contábil, as observações, a nota e a classificação. O que não tem regra segura vira exceção.</li><li>Na aba "Exceções", clique na linha, veja o motivo e informe a nota, a classificação ou a conta. Dá para classificar várias de uma vez.</li><li>Baixe a prévia em Excel antes de fechar a página: a base não fica salva no portal.</li></ol></details>`;
+    return `<section class="conf" id="cab-f3" aria-label="Andamento da base consolidada">
+      <div class="conf-topo"><div><div class="kicker">Frente 3 · ${esc(compBR(r ? r.competencia : s.comp))}</div><h1>Base Consolidada de Faturamento</h1><p>Junta a base do mês e os lançamentos manuais, com a conta contábil, a nota e a classificação de cada linha.</p></div><div class="conf-dir">${r ? pill('info', 'Em conferência') : pill('mute', 'Aguardando arquivos')}</div></div>
+      <ol class="passos4" id="passos-f3">${passos}</ol>
+      <div class="vez-faixa ${exec ? '' : 'calma'}" id="vez-f3"><div class="vez-tx"><b>${tit}</b> <span>${det}</span></div>${bar}${bt}${como}</div></section>` +
+      (r ? `<nav class="etapas abas" role="tablist" aria-label="Assuntos da base consolidada" id="abas-f3">${ABAS_F3.map(([id, nome]) => { const on = id === f3Aba(), n = id === 'exc' ? p.faltam || p.total || null : null; return `<button type="button" role="tab" class="et ${on ? 'on' : ''}" data-action="f3-aba" data-v="${id}" aria-selected="${on}"><b>${esc(nome)}</b>${n != null ? `<span class="bdg ${p.faltam ? '' : 'ok'}">${int(n)}</span>` : ''}</button>`; }).join('')}</nav>` : '') +
+      '<div class="alert warn" id="f3-naosalva"><div><b>Esta base não fica salva.</b>Ela roda só neste navegador, e ninguém mais vê o que você preencher aqui. Fechar ou recarregar a página apaga tudo: baixe o Excel antes de sair.</div></div>';
+  }
+
+  function vFrente3() {
+    const s = state.f3, r = s.res, aba = f3Aba();
+    const up = `<div class="row" style="margin-bottom:16px"><label class="fld">Competência<input type="month" data-bind="f3.comp" value="${esc(s.comp)}"></label></div>
+      <div class="drop" role="button" tabindex="0" data-action="upload" data-alvo="f3">${iconeUpload}
+        <strong>Arraste a base do mês aqui ou clique para escolher</strong>
+        <span class="small muted">Arquivo Fat_ctb do mês e, se houver, a planilha dos lançamentos manuais. Os arquivos são lidos no seu computador e não vão para o servidor.</span></div>
+      ${listaArquivos(s.reports, F3_ARQS)}
+      <p class="small muted" style="margin:12px 0">Os lançamentos manuais entram nas colunas da aba "Rel de Faturamento". O que estiver em branco do aluno o portal completa pela cobrança e, na falta, pelo número do aluno. <button type="button" class="lnk" data-action="f3-modelo">Baixar o modelo</button></p>
+      <div class="btns"><button class="btn" data-action="f3-processar" ${s.reports.mes ? '' : 'disabled'}>${r ? 'Processar de novo' : 'Processar a base'}</button>
+      ${Object.keys(s.reports).length ? '<button class="btn ghost" data-action="f3-limpar">Limpar tudo</button>' : ''}${s.reports.mes ? '' : '<span class="small muted">Suba a base do mês para liberar o processamento.</span>'}</div>`;
+    const upload = (tit) => `<div class="card" id="sec-arquivos"><div class="card-head"><h2>${tit}</h2></div>${soExecutora(up)}</div>`;
+    const html = f3Cab();
+    if (!r) return html + upload('Arquivos do mês');
+    if (aba === 'exc') { const pn = f3Painel(); return html + `<div class="duo ${pn ? 'com-op' : ''}">${f3CardExc()}${pn}</div>${f3Resolvidas()}`; }
+    if (aba === 'regras') return html + f3Regras();
+    if (aba === 'aprov') return html + `<div class="card"><div class="card-head"><h2>Aprovação</h2>${pill('mute', 'Na próxima versão')}</div>
+      <p style="margin-bottom:12px">Nesta versão a base não é gravada, então ainda não dá para enviar para aprovação. O Excel sai como prévia, sem carimbo.</p>
+      <p class="muted" style="margin-bottom:12px">Para ligar o mesmo fluxo das Frentes 1 e 2, falta combinar com a Clariens:</p>
+      <ul class="g-lista"><li>quem pode ver a base, que tem nome e número de aluno</li><li>por quanto tempo ela fica guardada</li><li>como a base do ano começa: pela planilha já classificada ou mês a mês</li></ul></div>`;
+    if (aba === 'rel') return html + `<div class="card" id="sec-final"><div class="card-head"><h2>Base consolidada em Excel</h2>${pill('warn', 'Prévia, sem aprovação')}</div>
+      <p class="muted" style="margin-bottom:14px">Sai no layout da aba "Rel de Faturamento", com ${int(r.linhas.length)} linhas e as suas respostas aplicadas. Traz também uma aba com as exceções e outra com os totais. O que ainda não foi resolvido aparece como "${F3.CONFERIR}".</p>
+      <div class="btns"><button class="btn" data-action="f3-exportar">Baixar a prévia em Excel</button><span class="small muted">Leva alguns segundos para montar.</span></div></div>` + upload('Arquivos de entrada');
+    return html + f3Visao();
+  }
+
+  function f3Visao() {
+    const r = state.f3.res, t = r.resumo.totais, bate = r.entrada.linhas === r.saida.linhas && Math.abs(r.entrada.valor - r.saida.valor) < 0.01;
+    const daBase = state.f3.reports.mes ? F3.competenciaDaBase(state.f3.reports.mes.base) : '';
+    const nMot = (k) => r.itens.filter((it) => it.motivos[k]).length, porUn = new Map();
+    r.itens.forEach((it) => porUn.set(it.unidade, (porUn.get(it.unidade) || 0) + 1));
+    const ig = r.ignoradas;
+    return `<div class="card" id="sec-visao"><div class="card-head"><h2>Base de ${esc(compBR(r.competencia))}</h2></div>
+      ${daBase && daBase !== r.competencia ? `<div class="alert bad"><div><b>O arquivo parece ser de ${esc(compBR(daBase))}, e a competência escolhida é ${esc(compBR(r.competencia))}.</b>Confira o mês em "Relatórios > Arquivos de entrada" e processe de novo.</div></div>` : ''}
+      <div class="grid k k-rs" style="margin-bottom:18px">
+        ${kpi('Linhas na base', int(t.linhas), `${int(t.automaticas)} automáticas<br>${int(t.manuais)} manuais`)}
+        ${kpi('Valor total', brl(t.valor), `Automáticas ${brl(t.valorAuto)}<br>Manuais ${brl(t.valorManual)}`)}
+        ${kpi('Linhas resolvidas pelas regras', pct(t.resolvidas, t.linhas), `${int(t.resolvidas)} linhas`, 'ok')}
+        ${kpi('Cobranças em exceção', int(r.itens.length), `${int(t.linhas - t.resolvidas)} linhas`, r.itens.length ? 'bad' : 'ok')}
+        ${kpi('Fora do faturamento', brl(t.naoConsiderado), 'transitória FIES')}
+      </div>
+      <div class="alert ${bate ? 'ok' : 'bad'}"><div><b>${bate ? 'Totais conferidos.' : 'Os totais não batem.'}</b>Entraram ${int(r.entrada.linhas)} linhas e ${brl(r.entrada.valor)}. Saíram ${int(r.saida.linhas)} linhas e ${brl(r.saida.valor)}.</div></div>
+      ${ig.outroMes || ig.automaticas ? `<div class="alert info"><div><b>Linhas do arquivo de manuais que não entraram.</b>${ig.outroMes ? `${int(ig.outroMes)} de outro mês. ` : ''}${ig.automaticas ? `${int(ig.automaticas)} automáticas, que já vêm da base do mês.` : ''}</div></div>` : ''}
+      ${r.itens.length ? `<div class="g2">${barras('Exceções por motivo <span class="small muted">· clique para abrir a lista</span>', Object.keys(F3.MOTIVOS).map((k) => [F3.MOTIVOS[k], nMot(k), `data-action="f3-ir-exc" data-motivo="${k}"`, k === 'sem_nota' ? 'bad' : 'warn']).filter((x) => x[1]))}
+        ${barras('Exceções por unidade', [...porUn.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([u, n]) => [f3Unidade(u), n, `data-action="f3-ir-exc" data-unidade="${esc(u)}"`, 'info']))}</div>` : ''}</div>
+      <div class="card"><div class="card-head"><h2>Totais por unidade</h2></div>${f3Tabela(r.resumo.unidades, 'Unidade', f3Unidade, true)}
+      <p class="small muted" style="margin-top:8px">Os lançamentos manuais vêm com o código da filial no lugar do nome da unidade, como na planilha.</p></div>`;
+  }
+  function f3Tabela(lista, rot, nome, comExc) {
+    const T = lista.reduce((a, g) => ({ linhas: a.linhas + g.linhas, valor: a.valor + g.valor, excecoes: a.excecoes + g.excecoes, valorExc: a.valorExc + g.valorExc }), { linhas: 0, valor: 0, excecoes: 0, valorExc: 0 });
+    const c = (g, tit, cls) => `<tr class="${cls}"><td>${esc(tit)}</td><td class="num">${int(g.linhas)}</td><td class="num">${brl(g.valor)}</td>${comExc ? `<td class="num">${int(g.excecoes)}</td><td class="num">${brl(g.valorExc)}</td>` : ''}</tr>`;
+    return `<div class="tbl-wrap"><table><thead><tr><th>${rot}</th><th class="num">Linhas</th><th class="num">Valor</th>${comExc ? '<th class="num">Linhas em exceção</th><th class="num">Valor em exceção</th>' : ''}</tr></thead><tbody>${lista.map((g) => c(g, nome(g.nome), '')).join('')}${c(T, 'Total', 'total')}</tbody></table></div>`;
+  }
+  const f3Resolvidas = () => { const r = state.f3.res; return `<div class="card" id="sec-resolvidas" style="margin-top:16px"><div class="card-head"><h2>Linhas resolvidas pelas regras</h2><span class="small muted">agrupadas por classificação</span></div>${f3Tabela(r.resumo.classes, 'Classificação', (x) => x, false)}</div>`; };
+
+  function f3LoteInner() {
+    const s = state.f3, n = s.selec.size; if (!n) return '';
+    return `<b>${int(n)} selecionada(s)</b><label class="lote-fld">Sem nota, classificar como<select data-bind="f3.loteClasse" aria-label="Classificação para as selecionadas"><option value="">Escolha...</option>${F3.classesSemNota(s.res.competencia).map((o) => `<option ${s.loteClasse === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></label>
+      <button type="button" class="btn sm" data-action="f3-lote-aplicar">Aplicar</button><button type="button" class="btn ghost sm" data-action="f3-lote-limpar">Limpar seleção</button>`;
+  }
+  function f3AtualizaLote() {
+    const el = document.getElementById('lote-f3'); if (!el) return;
+    el.innerHTML = f3LoteInner(); el.classList.toggle('on', state.f3.selec.size > 0);
+  }
+  function f3CardExc() {
+    const s = state.f3, r = s.res;
+    if (!r.itens.length) return '<div class="card" id="sec-exc"><div class="card-head"><h2>Exceções</h2></div><div class="empty">Nenhuma exceção: todas as linhas foram resolvidas pelas regras.</div></div>';
+    const l = f3Lista(), LIM = 300, dec = podeExecutar(), sel = s.selec, todas = l.length > 0 && l.every((it) => sel.has(it.id));
+    const uns = [...new Set(r.itens.map((it) => it.unidade))].sort(), cont = (f) => r.itens.filter(f).length;
+    const op = (v, t, n, at) => `<option value="${esc(v)}" ${at === v ? 'selected' : ''}>${esc(t)} (${int(n)})</option>`;
+    return `<div class="card" id="sec-exc"><div class="card-head"><h2>Exceções</h2>${densSeg()}</div>
+      <div class="filtros2"><div class="chips" id="chips-f3" role="group" aria-label="Visões prontas">${f3Chips()}</div>
+      <div class="row">
+        <label class="fld grow">Buscar<input type="search" data-bind="f3.busca" value="${esc(s.busca)}" placeholder="Cobrança, número ou nome do aluno"></label>
+        <label class="fld">Motivo<select data-bind="f3.motivo"><option value="">Todos</option>${Object.entries(F3.MOTIVOS).map(([k, t]) => op(k, t, cont((it) => it.motivos[k]), s.motivo)).join('')}</select></label>
+        <label class="fld">Origem<select data-bind="f3.origem"><option value="">Todas</option>${['Automática', 'Manual', 'As duas'].map((o) => op(o, o, cont((it) => it.origem === o), s.origem)).join('')}</select></label>
+        <label class="fld">Unidade<select data-bind="f3.unidade"><option value="">Todas</option>${uns.map((u) => `<option value="${esc(u)}" ${s.unidade === u ? 'selected' : ''}>${esc(f3Unidade(u))}</option>`).join('')}</select></label>
+      </div><div class="fl-ativos" id="ativos-f3">${f3Ativos(l)}</div></div>
+      <p class="small muted" style="margin-bottom:8px">Cada linha é uma cobrança. Clique para ver o motivo e responder no painel. ${dec ? 'Marque a primeira coluna para classificar várias de uma vez.' : ''}</p>
+      <div class="tbl-wrap tbl-scroll"><table><thead><tr><th class="ck">${dec ? `<input type="checkbox" data-f3todas="1" ${todas ? 'checked' : ''} aria-label="Selecionar as ${int(l.length)} exceções do filtro">` : ''}</th><th>Motivo</th><th>Cobrança</th><th>Aluno</th><th>Unidade</th><th>Origem</th><th class="num">Linhas</th><th class="num">Valor</th><th>Resposta</th></tr></thead><tbody>
+      ${l.slice(0, LIM).map((it) => { const on = sel.has(it.id), resp = f3Resposta(it); return `<tr class="clic ${s.item === it.id ? 'op-on' : ''} ${on ? 'sel' : ''}" data-action="f3-item" data-id="${esc(it.id)}"><td class="ck">${dec ? `<input type="checkbox" data-f3sel="${esc(it.id)}" ${on ? 'checked' : ''} aria-label="Selecionar a cobrança ${esc(it.cobranca)}">` : ''}</td><td>${f3Motivos(it)}</td><td class="mono">${esc(it.cobranca || '-')}</td><td>${esc(it.nome)}<div class="small muted mono">${esc(it.aluno)}</div></td><td>${esc(f3Unidade(it.unidade))}</td><td>${esc(it.origem)}</td><td class="num">${int(it.idx.length)}</td><td class="num">${brl(it.valor)}</td><td class="small">${resp ? (f3Falta(it).length ? '' : '<span style="color:var(--ok)">✓</span> ') + esc(resp) : '<span class="muted">-</span>'}</td></tr>`; }).join('') || '<tr><td colspan="9"><div class="empty">Nenhuma exceção neste filtro.</div></td></tr>'}
+      </tbody></table></div>
+      <div class="lote ${dec && sel.size ? 'on' : ''}" id="lote-f3" role="region" aria-label="Classificação em lote">${dec ? f3LoteInner() : ''}</div>
+      <p class="small muted" style="margin-top:8px">${l.length > LIM ? `Mostrando ${LIM} de ${int(l.length)}, das de maior valor para as de menor. A seleção de todas do filtro e o Excel trazem todas.` : `${int(l.length)} exceção(ões) no filtro.`}</p></div>`;
+  }
+  // Vizinho na lista filtrada; se o item saiu do filtro (acabou de ser resolvido), segue a ordem da lista completa.
+  function f3Vizinho(d) {
+    const s = state.f3, l = f3Lista(), i = l.findIndex((x) => x.id === s.item);
+    if (i >= 0) return l[i + d] || null;
+    const pos = new Map(s.res.itens.map((x, j) => [x.id, j])), j = pos.get(s.item);
+    if (j == null) return null;
+    return (d > 0 ? l.find((x) => pos.get(x.id) > j) : [...l].reverse().find((x) => pos.get(x.id) < j)) || null;
+  }
+  function f3Painel() {
+    const s = state.f3, r = s.res, it = s.item && r.itens.find((x) => x.id === s.item);
+    if (!it) return '';
+    const C = F3.C, L = r.linhas[it.idx[0]], a = s.ajustes[it.id] || {}, ok = podeExecutar(), dis = ok ? '' : 'disabled', id = esc(it.id);
+    const falta = f3Falta(it), nota = it.motivos.sem_nota || it.motivos.notas, LIM = 40;
+    const campos = [['Cobrança', it.cobranca], ['Valor da cobrança', brl(it.valor)], ['Aluno', it.nome], ['Número do aluno', it.aluno], ['Unidade', f3Unidade(it.unidade)], ['Origem', it.origem], ['Tipo de pagante', L[C.CLASSIFICACAO_TIPO_PAGANTE]], ['Situação do aluno', L[C.SITUACAO_ALUNO]], ['Curso', L[C.NOME_CURSO]], ['Série', L[C.SERIE]]];
+    const corpo = Object.entries(it.motivos).map(([k, t]) => `<div class="alert ${k === 'sem_nota' ? 'bad' : 'warn'}"><div><b>${esc(F3.MOTIVOS[k])}</b>${esc(t)}</div></div>`).join('') + dl(campos) + `<div class="dw-form">
+        ${nota ? `<label class="fld">Número da nota<input type="text" inputmode="numeric" data-f3aj="nota" data-id="${id}" value="${esc(a.nota || '')}" ${dis} placeholder="Se você achou a nota"></label>
+        <label class="fld">Ou classificar sem nota<select data-f3aj="classe" data-id="${id}" ${dis}><option value="">Escolha...</option>${F3.classesSemNota(r.competencia).map((o) => `<option ${a.classe === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></label>` : ''}
+        ${it.motivos.conta ? `<label class="fld">Conta contábil<input type="text" data-f3aj="conta" data-id="${id}" value="${esc(a.conta || '')}" ${dis} placeholder="${esc(it.sugestoes.conta ? 'Sugerida: ' + it.sugestoes.conta : 'Conta ou ' + r.contaTransitoria)}"></label>${it.sugestoes.conta && !a.conta && ok ? `<button type="button" class="btn ghost sm" data-action="f3-usar-conta" data-id="${id}">Usar a conta sugerida</button>` : ''}` : ''}
+        ${it.motivos.aluno ? `<label class="check"><input type="checkbox" data-f3aj="ciente" data-id="${id}" ${a.ciente ? 'checked' : ''} ${dis}>Vou completar os dados do aluno na planilha</label>` : ''}
+        <label class="fld">Observação<textarea data-f3aj="obs" data-id="${id}" rows="2" ${dis} placeholder="Opcional, sai na aba Exceções do Excel">${esc(a.obs || '')}</textarea></label>
+        <p class="small" id="f3-falta">${falta.length ? 'Falta: ' + esc(falta.join(', ')) + '.' : '<span style="color:var(--ok)">✓ Resolvida</span>'}</p></div>
+      <div class="box aberto"><div class="box-t">Linhas da cobrança (${int(it.idx.length)})</div><div class="tbl-wrap"><table><thead><tr><th>Lançamento</th><th>Conta</th><th class="num">Valor</th></tr></thead><tbody>${it.idx.slice(0, LIM).map((i) => { const x = r.linhas[i]; return `<tr><td class="small">${esc(x[C.TIPO_BOLSA] || x[C.CODIGO_LANC] || '-')}<div class="muted">${esc(x[C.DESCRICAO])}</div></td><td class="mono small">${esc(x[C['CONTA CONTABIL']])}</td><td class="num">${n2(x[C.VALOR])}</td></tr>`; }).join('')}</tbody></table></div>${it.idx.length > LIM ? `<p class="small muted">Mostrando ${LIM} linhas. O Excel traz todas.</p>` : ''}</div>`;
+    const l = f3Lista(), i = l.findIndex((x) => x.id === it.id);
+    return painel('op-f3', it.cobranca ? 'Cobrança ' + it.cobranca : 'Lançamento sem cobrança', `${esc(Object.keys(it.motivos).map((k) => F3.MOTIVOS[k]).join(' · '))} · ${esc(brl(it.valor))}`, corpo,
+      `<button type="button" class="btn ghost sm" data-action="f3-nav" data-d="-1" ${f3Vizinho(-1) ? '' : 'disabled'}>Anterior</button><button type="button" class="btn ghost sm" data-action="f3-nav" data-d="1" ${f3Vizinho(1) ? '' : 'disabled'}>Próximo</button><span class="small muted">${i >= 0 ? `${int(i + 1)} de ${int(l.length)} no filtro` : 'fora do filtro'}</span>`, 'f3-fechar');
+  }
+  // Redesenha mantendo a posição da lista e do painel.
+  function f3Render() {
+    const pega = (q) => { const e = document.querySelector(q); return e ? [e.scrollTop, e.scrollLeft] : null; }, poe = (q, v) => { const e = document.querySelector(q); if (e && v) { e.scrollTop = v[0]; e.scrollLeft = v[1]; } };
+    const a = pega('#sec-exc .tbl-scroll'), b = pega('#op-f3 .dw-body'); render(); poe('#sec-exc .tbl-scroll', a); poe('#op-f3 .dw-body', b);
+  }
+
+  const quandoConta = (g) => [g.tipo === 'BOLSA' ? 'Bolsa' : g.tipo === 'FATURAMENTO_BRUTO' ? 'Faturamento' : g.tipo || 'Qualquer tipo', g.periodo === 'anterior' ? 'de ano anterior' : g.periodo === 'atual' ? 'do ano da competência' : '', g.bolsaCalc, g.bolsa, g.codigo && 'código ' + g.codigo, g.categoria].filter(Boolean).join(' · ');
+  function f3Regras() {
+    const r = state.f3.res, ps = r.pontos, opt = (k) => F3.PONTOS[k].opcoes.find(([v]) => v === r.opcoes[k]);
+    const det = { situacaoManual: `${int(ps.situacaoManual.linhas)} linhas, ${int(ps.situacaoManual.comSugestao)} com a situação na base do mês`, zeradaComNota: `${int(ps.zeradaComNota.cobrancas)} cobranças, ${int(ps.zeradaComNota.linhas)} linhas`, zeradaProuni: `${int(ps.zeradaProuni.cobrancas)} cobranças, ${int(ps.zeradaProuni.linhas)} linhas` };
+    const usados = [...r.usoRegra].sort((a, b) => b.linhas - a.linhas);
+    return `<div class="card"><div class="card-head"><h2>Pontos que esperam resposta da Clariens</h2><a class="btn ghost sm" href="#regras/contas">Mudar em Regras e parâmetros</a></div>
+      <p class="muted" style="margin-bottom:12px">O portal não decide estes casos sozinho. Cada um é uma opção: quando a resposta chegar, basta trocar e processar de novo.</p>
+      <div class="tbl-wrap"><table><thead><tr><th>Ponto</th><th>Nesta base</th><th>Como está saindo</th></tr></thead><tbody>${Object.keys(F3.PONTOS).map((k) => `<tr><td>${esc(F3.PONTOS[k].titulo)}</td><td class="small">${det[k]}</td><td class="small">${esc((opt(k) || ['', ''])[1])}</td></tr>`).join('')}
+      <tr><td>Nota de cobrança que não está na base do mês</td><td class="small">${int(r.itens.filter((it) => it.motivos.sem_nota).length)} cobranças</td><td class="small">Fica em exceção</td></tr>
+      <tr><td>Vestibular, Clínica Veterinária e Outras Receitas</td><td class="small">não entram</td><td class="small">Fora desta versão</td></tr></tbody></table></div>
+      ${podeExecutar() ? '<div class="btns" style="margin-top:14px"><button type="button" class="btn ghost sm" data-action="f3-processar">Processar de novo com as regras atuais</button></div>' : ''}</div>
+      <div class="card"><div class="card-head"><h2>Conta contábil: regras usadas</h2><span class="small muted">linhas automáticas</span></div>
+      <div class="tbl-wrap tbl-scroll"><table><thead><tr><th>Quando</th><th>Conta</th><th class="num">Linhas</th><th class="num">Valor</th><th></th></tr></thead><tbody>${usados.map((u) => `<tr><td>${esc(quandoConta(u.regra))}</td><td class="mono">${esc(u.regra.conta)}</td><td class="num">${int(u.linhas)}</td><td class="num">${brl(u.valor)}</td><td>${u.regra.conferir ? pill('warn', 'Conferir') : ''}</td></tr>`).join('')}</tbody></table></div>
+      <p class="small muted" style="margin-top:8px">As regras marcadas "Conferir" acertaram menos de 95% de janeiro a setembro: a conta sai preenchida e a cobrança entra nas exceções. Nos lançamentos manuais, a conta vem do próprio arquivo.</p></div>`;
+  }
+
+  // Regras e parâmetros > Contas da base consolidada
+  const cfgF3 = () => { if (!config.consolidada) config.consolidada = FAT.store.clone(FAT.DEFAULT_CONFIG.consolidada); const c = config.consolidada; if (!Array.isArray(c.contas)) c.contas = FAT.store.clone(FAT.DEFAULT_CONFIG.consolidada.contas); if (!c.opcoes) c.opcoes = {}; return c; };
+  function abaContas() {
+    const g = F3.regras(config), b = (state.regras.cbusca || '').toLowerCase();
+    const vis = g.contas.map((x, i) => ({ ...x, i })).filter((x) => !b || [x.tipo, x.periodo, x.bolsaCalc, x.bolsa, x.codigo, x.categoria, x.conta].join(' ').toLowerCase().includes(b));
+    const sel = (attrs, v, ops) => `<select ${attrs}>${ops.map(([o, t]) => `<option value="${o}" ${v === o ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
+    const TP = [['', 'Qualquer'], ['FATURAMENTO_BRUTO', 'Faturamento'], ['BOLSA', 'Bolsa']], PE = [['', 'Qualquer'], ['atual', 'Ano atual'], ['anterior', 'Ano anterior']];
+    const linha = (x, id) => { const at = (k) => (id === 'nova' ? `id="cc-${k}"` : `data-cconta="${id}" data-k="${k}"`), inp = (k, w, rot) => `<td><input type="text" ${at(k)} value="${esc(x[k] || '')}" placeholder="${id === 'nova' && k === 'conta' ? 'Conta' : 'Qualquer'}" aria-label="${rot}" style="width:${w}px"></td>`;
+      return `<tr><td>${sel(at('tipo') + ' aria-label="Tipo"', x.tipo || '', TP)}</td><td>${sel(at('periodo') + ' aria-label="Período"', x.periodo || '', PE)}</td>${inp('bolsaCalc', 105, 'Tipo de bolsa calculado')}${inp('bolsa', 130, 'Tipo de bolsa')}${inp('codigo', 90, 'Código do lançamento')}${inp('categoria', 100, 'Categoria do curso')}${inp('conta', 130, 'Conta contábil')}<td><input type="checkbox" ${at('conferir')} ${x.conferir ? 'checked' : ''} aria-label="Conferir"></td><td>${id === 'nova' ? '<button class="btn sm" data-action="cconta-add">Adicionar</button>' : `<button class="btn danger sm" data-action="cconta-del" data-i="${id}">Remover</button>`}</td></tr>`; };
+    const cab = '<thead><tr><th>Tipo</th><th>Período</th><th>Bolsa calculada</th><th>Tipo de bolsa</th><th>Código</th><th>Categoria</th><th>Conta</th><th>Conferir</th><th></th></tr></thead>';
+    return `<div class="filtros"><label class="fld grow">Buscar<input type="search" data-bind="regras.cbusca" value="${esc(state.regras.cbusca || '')}" placeholder="Bolsa, código ou conta"></label><span class="conta">${int(vis.length)} de ${int(g.contas.length)} regras</span></div><!--topo-->
+      <div class="card"><div class="card-head"><h2>Conta contábil de cada lançamento</h2></div>
+      <p class="muted" style="margin-bottom:12px">Usada na Frente 3. Campo em branco vale para qualquer valor. Quando mais de uma regra serve, ganha a mais específica. "Conferir" preenche a conta e manda a cobrança para as exceções. A conta "${esc(g.contaTransitoria)}" tira a linha do faturamento (CONSIDERA? = NÃO).</p>
+      <div class="tbl-wrap tb-cc" style="margin-bottom:14px"><table>${cab}<tbody>${linha({}, 'nova')}</tbody></table></div>
+      <div class="tbl-wrap tbl-scroll tb-cc"><table>${cab}<tbody>${vis.map((x) => linha(x, x.i)).join('') || '<tr><td colspan="9"><div class="empty">Nenhuma regra nesta busca.</div></td></tr>'}</tbody></table></div></div>
+      <div class="card"><div class="card-head"><h2>Pontos que esperam resposta da Clariens</h2></div><p class="muted" style="margin-bottom:12px">Troque quando a resposta chegar. Vale na próxima vez que a base for processada.</p>
+      <div style="display:grid;gap:12px;max-width:640px">${Object.entries(F3.PONTOS).map(([k, p]) => `<label class="fld">${esc(p.titulo)}${sel(`data-f3op="${k}"`, g.opcoes[k], p.opcoes.map(([v, t]) => [v, esc(t)]))}</label>`).join('')}</div></div>`;
+  }
+
+  async function lerArquivosF3(files) {
+    const s = state.f3; let n = 0;
+    try {
+      for (const f of files) {
+        if (f.size > 40 * 1024 * 1024) { toast(`"${f.name}" é grande demais para o navegador. Suba só a base do mês, não a do ano inteiro.`); continue; }
+        overlay(`Lendo ${f.name}... pode levar alguns segundos.`); await pausa();
+        const l = F3.lerPlanilha(new Uint8Array(await f.arrayBuffer()), f.name);
+        l.forEach((x) => { s.reports[x.tipo] = { ...x, linhas: x.linhas.length, base: x }; n++; if (x.tipo === 'mes') { const c = F3.competenciaDaBase(x); if (c) s.comp = c; } });
+        if (!l.length) toast(`Não reconheci "${f.name}". Confira se é a base do mês (Fat_ctb) ou a planilha de lançamentos manuais no modelo.`);
+      }
+    } catch (e) { console.error(e); toast('Não consegui ler o arquivo: ' + (e.message || e)); }
+    overlay(null); if (n) toast(`${n} arquivo(s) reconhecido(s).`); render();
+  }
+  async function processarF3() {
+    const s = state.f3; if (!s.reports.mes) return;
+    if (!/^\d{4}-\d{2}$/.test(s.comp)) { toast('Escolha a competência.'); return; }
+    overlay('Montando a base consolidada...'); await pausa();
+    try {
+      const antes = s.res;
+      s.res = F3.run({ mes: s.reports.mes.base, manuais: s.reports.manuais ? s.reports.manuais.base : null, competencia: s.comp, config });
+      // Reprocessar a mesma competência mantém as respostas das cobranças que continuam em exceção.
+      const ids = new Set(s.res.itens.map((it) => it.id));
+      s.ajustes = antes && antes.competencia === s.comp ? Object.fromEntries(Object.entries(s.ajustes).filter(([k]) => ids.has(k))) : {};
+      s.selec = new Set(); s.item = ''; f3Limpar(); s.aba = 'visao';
+    } catch (e) { console.error(e); toast('Erro ao processar: ' + e.message); }
+    overlay(null); render(); window.scrollTo(0, 0);
+  }
+  async function exportarF3() {
+    const s = state.f3, p = f3Prog(); if (!s.res) return;
+    if (p.faltam && !confirm(`${int(p.faltam)} de ${int(p.total)} exceções ainda sem resposta. Elas saem como "${F3.CONFERIR}" no Excel.\n\nBaixar a prévia assim mesmo?`)) return;
+    overlay('Montando o Excel... pode levar alguns segundos.'); await pausa();
+    try { FAT.exportar.consolidada(s.res, s.ajustes); s.sujo = false; } catch (e) { console.error(e); toast('Não consegui montar o Excel: ' + e.message); }
+    overlay(null);
+  }
+  // Depois de uma resposta: redesenha no próximo instante, para não engolir o clique que tirou o foco do campo, e devolve o foco.
+  function f3Depois() {
+    setTimeout(() => {
+      const f = document.activeElement, k = f && f.dataset && f.dataset.f3aj, id = k && f.dataset.id;
+      f3Render(); if (k) document.querySelector(`#op-f3 [data-f3aj="${k}"][data-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+    }, 150);
+  }
+  const f3Ajuste = (id) => state.f3.ajustes[id] || (state.f3.ajustes[id] = {});
+  window.addEventListener('beforeunload', (ev) => { if (state.f3.sujo) { ev.preventDefault(); ev.returnValue = ''; } });
 
   // ======================================================== REGRAS
   const CAMPOS_COND = ['', 'PRINCIP_COD_LANC', 'TIPO_ENCARGO', 'CODIGO_LANC', 'TIPO_PAGAMENTO', 'ADIANTAMENTO', 'TIPODESCONTO'];
@@ -1165,7 +1395,7 @@
     const s = state.regras;
     const stAj = (x) => x.status || (x.ativo === false ? 'revogado' : 'ativo');
     const aj = ajustesCfg(), rev = aj.filter((x) => stAj(x) === 'revisar').length;
-    const abas = [['regras', 'Regras de justificativa', `${int(config.regras.length)} regras`], ['tipos', 'Tipos de operação', `${int(config.tiposOperacao.length)} tipos`], ['filiais', 'Unidades e filiais', `${int(Object.keys(config.unidadeFilial).length)} unidades`], ['topicos', 'Tópicos do resumo', `${int(Object.keys(config.contaTopico).length)} contas`], ['unidades', 'Unidades do resumo', `${int(config.unidadesResumo.length)} unidades`], ['ajustes', 'Ajustes de aluno', rev ? `${int(rev)} para revisar` : `${int(aj.filter((x) => stAj(x) === 'ativo').length)} ativos`, rev]];
+    const abas = [['regras', 'Regras de justificativa', `${int(config.regras.length)} regras`], ['tipos', 'Tipos de operação', `${int(config.tiposOperacao.length)} tipos`], ['filiais', 'Unidades e filiais', `${int(Object.keys(config.unidadeFilial).length)} unidades`], ['topicos', 'Tópicos do resumo', `${int(Object.keys(config.contaTopico).length)} contas`], ['unidades', 'Unidades do resumo', `${int(config.unidadesResumo.length)} unidades`], ['ajustes', 'Ajustes de aluno', rev ? `${int(rev)} para revisar` : `${int(aj.filter((x) => stAj(x) === 'ativo').length)} ativos`, rev], ['contas', 'Contas da base consolidada', `${int(F3.regras(config).contas.length)} regras`]];
     let corpo = '';
     if (s.aba === 'regras') corpo = abaRegras();
     if (s.aba === 'tipos') corpo = abaTipos();
@@ -1173,6 +1403,7 @@
     if (s.aba === 'topicos') corpo = abaTopicos();
     if (s.aba === 'unidades') corpo = abaUnidades();
     if (s.aba === 'ajustes') corpo = abaAjustes();
+    if (s.aba === 'contas') corpo = abaContas();
     return cabecalho('Gestão', 'Regras e parâmetros',
       `O time ajusta, inclui ou exclui uma regra sem depender de desenvolvimento. ${R.ativo ? 'Vale para todo mundo na próxima conferência processada.' + (podeExecutar() ? '' : ' O seu perfil só consulta.') : 'Fica salvo neste navegador: para levar a outra máquina, exporte e importe.'}`,
       `<div class="btns"><button class="btn ghost sm" data-action="cfg-exportar">Exportar parâmetros</button>${podeExecutar() ? '<button class="btn ghost sm" data-action="cfg-importar">Importar parâmetros</button><button class="btn danger sm" data-action="cfg-reset">Restaurar padrão</button>' : ''}</div>`) +
@@ -1449,6 +1680,7 @@
 
   // ======================================================== ARQUIVOS
   async function lerArquivos(files, alvo) {
+    if (alvo === 'f3') { await lerArquivosF3(files); return; }
     const s = state[alvo];
     let reconhecidos = 0;
     try {
@@ -1596,7 +1828,7 @@
   $main.addEventListener('click', (ev) => {
     const el = ev.target.closest('[data-action]');
     if (!el || el.closest('fieldset[disabled]')) return;
-    const a = el.dataset.action, f1 = state.f1, f2 = state.f2, rg = state.regras;
+    const a = el.dataset.action, f1 = state.f1, f2 = state.f2, f3 = state.f3, rg = state.regras;
     switch (a) {
       case 'upload': state.uploadAlvo = el.dataset.alvo; $file.value = ''; $file.click(); break;
       case 'f1-rotina': if (f1.rotina === el.dataset.v) break; if (f1.res && !novaConferencia('f1')) break; f1.rotina = el.dataset.v; toast('Rotina alterada: suba os relatórios e processe.'); render(); break;
@@ -1638,7 +1870,38 @@
         toast(`Decisão "${f1.loteDec}" registrada em ${int(ids.length)} pendência(s).`);
         f1.selec.clear(); f1.loteObs = ''; render(); break;
       }
-      case 'f3-aba': state.f3aba = el.dataset.v; render(); break;
+      case 'f3-aba': f3.aba = el.dataset.v; render(); break;
+      case 'f3-processar': processarF3(); break;
+      case 'f3-exportar': exportarF3(); break;
+      case 'f3-modelo': FAT.exportar.modeloManuais(); break;
+      case 'f3-limpar': if (f3.res && !confirm('Limpar os arquivos e tudo o que foi preenchido nesta base?')) break; Object.assign(f3, { reports: {}, res: null, ajustes: {}, item: '', selec: new Set(), sujo: false }); f3Limpar(); render(); break;
+      case 'f3-filtro': f3.filtro = el.dataset.v; render(); break;
+      case 'f3-tirar': f3[el.dataset.k] = el.dataset.k === 'filtro' ? 'todas' : ''; render(); break;
+      case 'f3-limpar-filtros': f3Limpar(); render(); break;
+      case 'f3-ir-exc': f3Limpar(); f3.motivo = el.dataset.motivo || ''; f3.unidade = el.dataset.unidade || ''; f3.aba = 'exc'; render(); document.getElementById('sec-exc')?.scrollIntoView({ block: 'start' }); break;
+      case 'f3-item': if (ev.target.closest('input, select, textarea, button, a, label')) break; f3.item = f3.item === el.dataset.id ? '' : el.dataset.id; f3Render(); break;
+      case 'f3-fechar': f3.item = ''; f3Render(); break;
+      case 'f3-nav': { const n = f3Vizinho(Number(el.dataset.d)); if (n) { f3.item = n.id; f3Render(); document.querySelector(`tr[data-id="${CSS.escape(n.id)}"]`)?.scrollIntoView({ block: 'nearest' }); } break; }
+      case 'f3-proxima': { const n = f3.res.itens.find((it) => f3Falta(it).length); if (!n) break; f3Limpar(); f3.filtro = 'faltam'; f3.item = n.id; f3.aba = 'exc'; render(); document.querySelector('#op-f3 [data-f3aj]')?.focus({ preventScroll: true }); break; }
+      case 'f3-usar-conta': { const it = f3.res.itens.find((x) => x.id === el.dataset.id); f3Ajuste(it.id).conta = it.sugestoes.conta; f3.sujo = true; f3Render(); break; }
+      case 'f3-lote-limpar': f3.selec.clear(); f3Render(); break;
+      case 'f3-lote-aplicar': {
+        if (!podeExecutar()) break;
+        if (!f3.loteClasse) { toast('Escolha a classificação para as selecionadas.'); break; }
+        const l = f3.res.itens.filter((it) => f3.selec.has(it.id)), dn = l.filter((it) => it.motivos.sem_nota || it.motivos.notas), al = dn.filter((it) => !(f3.ajustes[it.id] || {}).nota);
+        al.forEach((it) => { f3Ajuste(it.id).classe = f3.loteClasse; }); f3.sujo = f3.sujo || al.length > 0;
+        toast(`${int(al.length)} exceção(ões) classificadas como "${f3.loteClasse}".${dn.length > al.length ? ` ${int(dn.length - al.length)} já tinham nota informada e ficaram como estavam.` : ''}${l.length > dn.length ? ` ${int(l.length - dn.length)} não são de nota e ficaram como estavam.` : ''}`);
+        f3.selec.clear(); f3.loteClasse = ''; f3Render(); break;
+      }
+      case 'cconta-add': {
+        const v = (k) => document.getElementById('cc-' + k), nova = {};
+        ['tipo', 'periodo', 'bolsaCalc', 'bolsa', 'codigo', 'categoria', 'conta'].forEach((k) => { const x = v(k).value.trim(); if (x) nova[k] = x; });
+        if (!nova.conta) { toast('Informe a conta.'); break; }
+        if (Object.keys(nova).length === 1) { toast('Preencha pelo menos um campo além da conta: do jeito que está, a regra valeria para tudo.'); break; }
+        if (v('conferir').checked) nova.conferir = true;
+        cfgF3().contas.unshift(nova); salvarConfig(); toast('Regra adicionada. Vale na próxima vez que a base for processada.'); render(); break;
+      }
+      case 'cconta-del': { const l = cfgF3().contas, i = +el.dataset.i; if (confirm(`Remover a regra "${quandoConta(l[i])}"?`)) { l.splice(i, 1); salvarConfig(); render(); } break; }
       case 'hist-f': state.hist.f = el.dataset.v; state.hist.ver = null; render(); break;
       case 'hist-ver': { if (ev.target.closest('button, a, input, select')) break; const i = Number(el.dataset.i); state.hist.ver = state.hist.ver === i ? null : i; render(); break; }
       case 'hist-fechar': state.hist.ver = null; render(); break;
@@ -1853,6 +2116,20 @@
       const d = state.f1.decisoes[el.dataset.dec] || (state.f1.decisoes[el.dataset.dec] = {}); d.decisao = el.value; agendar('f1', 'decisoes', el.dataset.dec);
       document.querySelectorAll(`[data-dec="${CSS.escape(el.dataset.dec)}"]`).forEach((x) => { if (x !== el) x.value = el.value; });
       atualizaAndamento('f1');
+    }
+    if (el.dataset.f3aj) {
+      const a = f3Ajuste(el.dataset.id), k = el.dataset.f3aj; a[k] = el.type === 'checkbox' ? el.checked : el.value.trim(); state.f3.sujo = true;
+      if (k === 'nota' && a.nota) a.classe = ''; if (k === 'classe' && a.classe) a.nota = '';
+      f3Depois();
+    }
+    if (el.dataset.f3sel) { const sl = state.f3.selec; if (el.checked) sl.add(el.dataset.f3sel); else sl.delete(el.dataset.f3sel); const tr = el.closest('tr'); if (tr) tr.classList.toggle('sel', el.checked); f3AtualizaLote(); }
+    if (el.dataset.f3todas) { const sl = state.f3.selec; f3Lista().forEach((it) => (el.checked ? sl.add(it.id) : sl.delete(it.id))); f3Render(); }
+    if (el.dataset.f3op) { cfgF3().opcoes[el.dataset.f3op] = el.value; salvarConfig(); toast('Opção atualizada. Vale na próxima vez que a base for processada.'); }
+    if (el.dataset.cconta) {
+      const g = cfgF3().contas[+el.dataset.cconta], k = el.dataset.k, v = el.type === 'checkbox' ? el.checked : el.value.trim();
+      if (k === 'conta' && !v) { el.value = g.conta; toast('A conta não pode ficar em branco. Para tirar a regra, use Remover.'); return; }
+      if (v) g[k] = v; else delete g[k];
+      salvarConfig(); toast('Regra atualizada. Vale na próxima vez que a base for processada.');
     }
     if (el.dataset.selop) { const sl = state.f1.selec; if (el.checked) sl.add(el.dataset.selop); else sl.delete(el.dataset.selop); const tr = el.closest('tr'); if (tr) tr.classList.toggle('sel', el.checked); atualizaLote(); }
     if (el.dataset.selall) { const sl = state.f1.selec; listaPend(state.f1.res).forEach((p) => (el.checked ? sl.add(p.idOp) : sl.delete(p.idOp))); render(); }
