@@ -15,8 +15,8 @@
 
   | Perfil | O que faz |
   |---|---|
-  | Executora | Sobe os relatórios, processa, registra as decisões, envia e altera os parâmetros. |
-  | Aprovadora | Dá o aval item a item e aprova ou devolve. Quem enviou não pode aprovar a própria conferência. |
+  | Executa | Sobe os relatórios, processa, registra as decisões, conclui e altera os parâmetros. |
+  | Só consulta | Vê tudo, comenta nos itens e baixa os resultados. |
   | Administradora | Faz tudo e cadastra as pessoas na tela "Usuários". |
 
   As regras valem no servidor, não só na tela.
@@ -55,7 +55,7 @@ Estão na pasta do OneDrive. Depois de cadastrar tudo na Vercel, dá para apagar
 5. **Domínio (opcional).** Por exemplo, `portalfat.masterproject.com.br`: em Settings > Domains, adicione o domínio e crie o CNAME no DNS da Master.
 6. **Primeiro acesso.**
    - Entre com o e-mail e a senha temporária de `.env.acesso-producao` e troque a senha.
-   - Em "Usuários", cadastre a Raquel como aprovadora e a executora como executora. Passe a senha temporária de cada uma por um canal separado do link.
+   - Em "Usuários", cadastre quem faz a conferência como "Executa". Passe a senha temporária de cada uma por um canal separado do link.
    - Depois, apague o `.env.acesso-producao`.
 
 ## Rodar local

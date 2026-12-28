@@ -1,20 +1,21 @@
 // Uso: node --env-file=<.env.local de hml> test/conversa-hml.js
-// Teste do PATCH /api/conferencias (decisão com autor, ajuda, comentários) contra homologação, numa conferência temporária.
+// Teste de /api/conferencias (decisão com autor, ajuda, comentários), /api/acao e /api/relatorios (concluir) contra homologação, numa conferência temporária.
 const path = require('path');
 const W = path.resolve(__dirname, '..');
 const Module = require('module');
 if (process.env.NODE_PATH) Module._initPaths();
 if (!/_hml$/.test(process.env.MYSQL_DATABASE)) { console.error('Só roda em homologação.'); process.exit(1); }
 const h = require(path.join(W, 'api/conferencias.js'));
+const hAcao = require(path.join(W, 'api/acao.js')), hRel = require(path.join(W, 'api/relatorios.js'));
 const { assinar, COOKIE } = require(path.join(W, 'api/_lib/auth.js'));
 const { q, um } = require(path.join(W, 'api/_lib/db.js'));
 
-function chamar(u, method, id, body) {
+function chamar(u, method, id, body, rota = h) {
   return new Promise((ok) => {
     const req = { method, url: '/api/conferencias?id=' + id, query: { id }, body,
       headers: { 'content-type': 'application/json', cookie: `${COOKIE}=${assinar({ sub: u.id, v: u.sessao_versao, exp: Math.floor(Date.now() / 1000) + 600 })}` } };
     const res = { statusCode: 200, writableEnded: false, setHeader() {}, end(s) { this.writableEnded = true; ok({ st: this.statusCode, b: JSON.parse(s) }); } };
-    h(req, res);
+    rota(req, res);
   });
 }
 let falhas = 0;
@@ -67,14 +68,31 @@ const conf = (nome, cond, x) => { console.log((cond ? 'OK   ' : 'FALHA') + ' ' +
 
     await q("UPDATE conferencias SET status = 'em_aprovacao' WHERE id = ?", [id]);
     r = await chamar(exe, 'PATCH', id, { decisoes: { X2: { decisao: 'Reprocessar' } } });
-    conf('decisão travada em aprovação (409)', r.st === 409, r);
-    r = await chamar(exe, 'PATCH', id, { comentarios: { X2: 'Comentário durante a aprovação' } });
-    conf('comentário aceito em aprovação, item antigo preservado', r.st === 200 && r.b.decisoes.X2.decisao === 'Justificar' && r.b.decisoes.X2.obs === 'antiga' && r.b.decisoes.X2.comentarios.length === 1, r);
+    conf('conferência que estava em aprovação aceita decisão', r.st === 200 && r.b.decisoes.X2.decisao === 'Reprocessar' && r.b.decisoes.X2.obs === '', r);
+    r = await chamar(exe, 'PATCH', id, { comentarios: { X2: 'Comentário no item' } });
+    conf('comentário mantém a decisão', r.st === 200 && r.b.decisoes.X2.decisao === 'Reprocessar' && r.b.decisoes.X2.comentarios.length === 1, r);
 
     r = await chamar(exe, 'GET', id);
     conf('GET devolve tudo', r.st === 200 && r.b.decisoes.X2.comentarios.length === 1 && r.b.decisoes.X1, r.b.decisoes);
-    console.log(JSON.stringify(r.b.decisoes, null, 1));
+
+    r = await chamar(exe, 'POST', id, { id, acao: 'aprovar', check: true }, hAcao);
+    conf('ação antiga pede para atualizar a página (409)', r.st === 409, r);
+    r = await chamar(exe, 'POST', id, { conferencia_id: id, html: '<!doctype html><p>x</p>', nome: 'x.html' }, hRel);
+    conf('relatório antes de concluir (409)', r.st === 409, r);
+    if (apr) { r = await chamar(apr, 'POST', id, { id, acao: 'concluir' }, hAcao); conf('perfil de consulta não conclui (403)', r.st === 403, r); }
+    r = await chamar(exe, 'POST', id, { id, acao: 'concluir', obs: 'fim' }, hAcao);
+    const f = r.b.conferencia && r.b.conferencia.fluxo;
+    conf('quem executa conclui', r.st === 200 && f.status === 'aprovado' && f.conclusao.por === exe.nome && f.conclusao.obs === 'fim' && !f.aprovacao, r);
+    r = await chamar(exe, 'POST', id, { id, acao: 'concluir' }, hAcao);
+    conf('não conclui duas vezes (409)', r.st === 409, r);
+    r = await chamar(exe, 'PATCH', id, { decisoes: { X2: { decisao: 'Justificar' } } });
+    conf('decisão travada depois de concluir (409)', r.st === 409, r);
+    r = await chamar(exe, 'POST', id, { conferencia_id: id, html: '<!doctype html><p>x</p>', nome: 'x.html' }, hRel);
+    const hi = await q('SELECT status, por, relatorio_id FROM historico WHERE conferencia_id = ?', [id]);
+    conf('relatório guardado e ligado ao histórico', r.st === 200 && hi.length === 1 && hi[0].status === 'Concluído' && hi[0].relatorio_id === r.b.id, [r, hi]);
   } finally {
+    await q('DELETE FROM historico WHERE conferencia_id = ?', [id]);
+    await q('DELETE FROM relatorios WHERE conferencia_id = ?', [id]);
     await q('DELETE FROM conferencias WHERE id = ?', [id]);
     console.log('conferência temporária apagada:', !(await um('SELECT id FROM conferencias WHERE id = ?', [id])));
   }

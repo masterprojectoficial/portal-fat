@@ -11,11 +11,9 @@
   // Perfis (no modo local tudo é liberado, como antes)
   const papel = () => (R.ativo ? R.me.papel : 'admin');
   const podeExecutar = () => ['admin', 'executora', 'ambos'].includes(papel());
-  // A mesma pessoa pode executar e aprovar; só fica separado se o parâmetro exigirAprovadorDiferente estiver ligado.
-  const separaFuncoes = () => !!config.exigirAprovadorDiferente;
-  const enviouEu = (s) => R.ativo && s.fluxo.envio && s.fluxo.envio.usuario_id === R.me.id;
-  const podeAprovar = (s) => ['admin', 'aprovadora', 'ambos'].includes(papel()) && (!R.ativo || papel() === 'admin' || !separaFuncoes() || !enviouEu(s));
-  const podeDecidir = (s) => podeExecutar() && (s.fluxo.status === 'rascunho' || s.fluxo.status === 'devolvido');
+  // Não existe etapa de aprovação: quem executa confere e conclui. Concluída, as decisões travam.
+  const aberta = (s) => s.fluxo.status !== 'aprovado';
+  const podeDecidir = (s) => podeExecutar() && aberta(s);
   const roAbre = (ok) => (ok ? '' : '<fieldset class="ro" disabled>');
   const roFecha = (ok) => (ok ? '' : '</fieldset>');
   const historico = () => (R.ativo ? R.historico : FAT.store.getHistorico());
@@ -36,20 +34,21 @@
   const compBR = (c) => (c ? c.slice(5, 7) + '/' + c.slice(0, 4) : '');
   const nomeFilial = (f) => (config.filiais[f] ? `${f} · ${config.filiais[f]}` : f);
 
-  const fluxoNovo = () => ({ status: 'rascunho', envio: null, aprovacao: null, devolucao: null, tramite: [] });
-  const STATUS_FLUXO = { rascunho: ['info', 'Em conferência'], em_aprovacao: ['warn', 'Aguardando aprovação'], devolvido: ['bad', 'Devolvido para ajuste'], aprovado: ['ok', 'Aprovado'] };
-  const pillFluxo = (s) => (s.res ? pill(STATUS_FLUXO[s.fluxo.status][0], STATUS_FLUXO[s.fluxo.status][1] + (s.fluxo.status === 'aprovado' ? ' por ' + s.fluxo.aprovacao.por : '')) : '');
+  const fluxoNovo = () => ({ status: 'rascunho', tramite: [] });
+  // No banco a concluída continua como 'aprovado' (é assim que as antigas estão gravadas); na tela é sempre "Concluída".
+  const STATUS_FLUXO = { rascunho: ['info', 'Em conferência'], aprovado: ['ok', 'Concluída'] };
+  const fimDe = (f) => f.conclusao || f.aprovacao || { por: '', em: '' };
+  const pillFluxo = (s) => (s.res ? pill(STATUS_FLUXO[s.fluxo.status][0], STATUS_FLUXO[s.fluxo.status][1] + (aberta(s) ? '' : ' por ' + fimDe(s.fluxo).por)) : '');
 
   function lerPref(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
   function gravarPref(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* navegador sem armazenamento */ } }
   const state = {
     rota: 'inicio',
-    f1: { rotina: 'Faturamento', competencia: mesAnterior(), reports: {}, res: null, filtro: 'todas', sit: '', filial: '', dia: '', busca: '', pedido: null, decisoes: {}, aval: {}, fluxo: fluxoNovo(), envPor: 'Master Project', envObs: '', valPor: 'Raquel', valObs: '', valCheck: false, sel: '', avalFiltro: 'todos', avalBusca: '', selec: new Set(), op: '', loteDec: '', loteObs: '' },
-    f2: { competencia: mesAnterior(), reports: {}, res: null, unidade: '', bloco: 'SEMESTRES', aval: {}, fluxo: fluxoNovo(), envPor: 'Master Project', envObs: '', valPor: 'Raquel', valObs: '', valCheck: false, sel: '', avalFiltro: 'todos', avalBusca: '' },
+    f1: { rotina: 'Faturamento', competencia: mesAnterior(), reports: {}, res: null, filtro: 'todas', sit: '', filial: '', dia: '', busca: '', pedido: null, decisoes: {}, aval: {}, fluxo: fluxoNovo(), envPor: 'Master Project', obsFim: '', selec: new Set(), op: '', loteDec: '', loteObs: '' },
+    f2: { competencia: mesAnterior(), reports: {}, res: null, unidade: '', bloco: 'SEMESTRES', aval: {}, fluxo: fluxoNovo(), envPor: 'Master Project', obsFim: '' },
     regras: { aba: 'regras', busca: '', rbusca: '', tipoF: '', ver: null, novaBase: null, edit: null, ajFiltro: 'revisar', aj: { ra: '', doc: '', conta: '', valor: '', tipo: '', serie: '', motivo: '' } },
     uploadAlvo: 'f1',
     usuarios: { nome: '', email: '', papel: 'ambos' },
-    filaVer: 'minha',
     f3aba: 'visao',
     dens: lerPref('fat.dens') === 'comp' ? 'comp' : 'conf',
     hist: { f: 'todos', frente: '', busca: '', ver: null },
@@ -66,8 +65,8 @@
   }
   function marcaSalvo(txt) { const e = document.getElementById('salvoTxt'); if (e) e.textContent = txt; }
 
-  // ---------- gravação no portal (decisões e aval vão aos poucos, só o que mudou)
-  const pend = { f1: { decisoes: new Set(), aval: new Set() }, f2: { decisoes: new Set(), aval: new Set() } };
+  // ---------- gravação no portal (as decisões vão aos poucos, só o que mudou)
+  const pend = { f1: { decisoes: new Set() }, f2: { decisoes: new Set() } };
   let tPend = null;
   function agendar(fr, tipo, chave) {
     if (!R.ativo || !state[fr].id) return;
@@ -77,7 +76,6 @@
   function corpoPendente(fr) {
     const s = state[fr], p = pend[fr], c = {};
     if (p.decisoes.size) { c.decisoes = {}; p.decisoes.forEach((k) => { c.decisoes[k] = s.decisoes[k] || null; }); }
-    if (p.aval.size) { c.aval = {}; p.aval.forEach((k) => { c.aval[k] = s.aval[k] || null; }); }
     return c;
   }
   async function salvarPendentes() {
@@ -85,15 +83,15 @@
     if (!R.ativo) return true;
     for (const fr of ['f1', 'f2']) {
       const s = state[fr], p = pend[fr];
-      if (!s.id || (!p.decisoes.size && !p.aval.size)) continue;
-      const corpo = corpoPendente(fr), dk = [...p.decisoes], ak = [...p.aval];
-      p.decisoes.clear(); p.aval.clear();
+      if (!s.id || !p.decisoes.size) continue;
+      const corpo = corpoPendente(fr), dk = [...p.decisoes];
+      p.decisoes.clear();
       try {
         const r = await R.api('PATCH', 'conferencias?id=' + encodeURIComponent(s.id), corpo);
         if (r && r.decisoes) Object.entries(r.decisoes).forEach(([k, v]) => { const d = s.decisoes[k]; if (!d || p.decisoes.has(k)) return; ['por', 'usuario_id', 'em'].forEach((f) => { if (v && v[f] !== undefined) d[f] = v[f]; else delete d[f]; }); atualizaConv(fr, k, true); });
         marcaSalvo('Salvo às ' + new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }));
       } catch (e) {
-        if (e.status !== 403 && e.status !== 409) { dk.forEach((k) => p.decisoes.add(k)); ak.forEach((k) => p.aval.add(k)); }
+        if (e.status !== 403 && e.status !== 409) dk.forEach((k) => p.decisoes.add(k));
         marcaSalvo('Não salvo'); toast('Não consegui salvar: ' + e.message);
         return false;
       }
@@ -104,7 +102,7 @@
     if (!R.ativo) return;
     ['f1', 'f2'].forEach((fr) => {
       const p = pend[fr];
-      if (!state[fr].id || (!p.decisoes.size && !p.aval.size)) return;
+      if (!state[fr].id || !p.decisoes.size) return;
       fetch('/api/conferencias?id=' + encodeURIComponent(state[fr].id), { method: 'PATCH', keepalive: true, credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpoPendente(fr)) });
     });
   });
@@ -121,11 +119,11 @@
     s.id = c.id; s.res = c.resultado; s.competencia = c.competencia;
     if (fr === 'f1' && c.rotina) s.rotina = c.rotina;
     s.decisoes = c.decisoes || {}; s.aval = c.aval || {}; s.fluxo = c.fluxo;
+    if (s.fluxo.status !== 'aprovado') s.fluxo.status = 'rascunho'; // as que estavam em aprovação ou devolvidas seguem como abertas
     s.conf = { criado_por: c.criado_por, criado_em: c.criado_em };
     if (c.criado_por) s.envPor = c.criado_por;
-    if (c.aprovador_previsto) s.valPor = c.aprovador_previsto;
     if (!mesma) {
-      s.sel = ''; s.avalBusca = ''; s.avalFiltro = c.status === 'em_aprovacao' && contagemAval(fr).nao ? 'nao' : 'todos';
+      s.obsFim = ''; s.conta = null;
       if (fr === 'f1') { s.filtro = 'todas'; s.sit = ''; s.filial = ''; s.dia = ''; s.busca = ''; s.selec = new Set(); s.op = ''; }
       if (fr === 'f2' && s.res && s.res.unidades && s.res.unidades[0]) { s.unidade = s.res.unidades[0].unidade; s.bloco = 'SEMESTRES'; }
     }
@@ -134,8 +132,8 @@
   // Começa uma conferência nova (outra rotina ou competência) sem mexer na que já está gravada.
   function novaConferencia(fr) {
     const s = state[fr];
-    if (s.res && s.fluxo.status === 'em_aprovacao') { toast('Esta frente está com a aprovadora. Espere a aprovação ou a devolução antes de começar outra.'); return false; }
-    s.nova = true; s.id = null; s.res = null; s.conf = null; s.decisoes = {}; s.aval = {}; s.fluxo = fluxoNovo(); s.sel = ''; s.avalFiltro = 'todos'; s.avalBusca = '';
+    if (R.ativo && s.res && aberta(s) && !confirm('A conferência aberta ainda não foi concluída. Ela só sai da tela quando a nova for processada.\n\nComeçar outra?')) return false;
+    s.nova = true; s.id = null; s.res = null; s.conf = null; s.decisoes = {}; s.aval = {}; s.fluxo = fluxoNovo(); s.obsFim = ''; s.conta = null;
     Object.keys(s.reports).forEach((t) => { if (!s.reports[t].rows) delete s.reports[t]; });
     return true;
   }
@@ -147,14 +145,13 @@
     } catch (e) { toast('Não consegui atualizar: ' + e.message); }
   }
   async function recarregarUsuarios() {
-    try { R.usuarios = await R.api('GET', 'usuarios'); const m = await R.api('GET', 'me'); R.aprovadoras = m.aprovadoras || []; } catch (e) { toast(e.message); }
+    try { R.usuarios = await R.api('GET', 'usuarios'); } catch (e) { toast(e.message); }
     render();
   }
   function montarUsuario() {
     const box = document.getElementById('userbox'); if (!box) return;
-    const PAP = { admin: 'administradora', executora: 'executora', aprovadora: 'aprovadora', ambos: 'executa e aprova' };
     const ini = R.me.nome.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0].toUpperCase()).join('');
-    box.innerHTML = `<div class="me"><span class="av" aria-hidden="true">${esc(ini)}</span><span class="me-tx"><b>${esc(R.me.nome)}</b><small>${PAP[R.me.papel] || ''}</small></span></div><div class="me-links"><a href="#senha">Trocar senha</a><a href="#" data-sair>Sair</a></div><div class="foot">Master Project · versão 2.1.0</div>`;
+    box.innerHTML = `<div class="me"><span class="av" aria-hidden="true">${esc(ini)}</span><span class="me-tx"><b>${esc(R.me.nome)}</b><small>${NOME_PAPEL[R.me.papel] || ''}</small></span></div><div class="me-links"><a href="#senha">Trocar senha</a><a href="#" data-sair>Sair</a></div>`;
     box.querySelector('[data-sair]').addEventListener('click', (e) => { e.preventDefault(); salvarPendentes().finally(R.sair); });
     if (R.me.papel === 'admin') document.getElementById('navUsuarios').classList.remove('hidden');
   }
@@ -205,9 +202,9 @@
     $main.innerHTML = '<div class="page">' + ROTAS[r]() + '</div>';
     atualizaCrumbs(r);
     const b = document.getElementById('badgeFila');
-    if (b) { const n = itensFila().filter((q) => q.papel === 'aprov' || q.cls === 'q-dev').length; b.textContent = n ? String(n) : ''; }
+    if (b) { const n = itensFila().filter((q) => q.papel === 'exec' && state[q.k].res).length; b.textContent = n ? String(n) : ''; }
   }
-  const CRUMBS = { inicio: ['', 'Fila de trabalho'], guia: ['Ajuda', 'Como funciona'], frente1: ['Frentes', 'Conferência da Integração'], frente2: ['Frentes', 'Resumo de Tópicos'], frente3: ['Frentes', 'Base Consolidada'], regras: ['Gestão', 'Regras e parâmetros'], historico: ['Gestão', 'Histórico de aprovações'], usuarios: ['Gestão', 'Usuários'], senha: ['Acesso', 'Trocar senha'] };
+  const CRUMBS = { inicio: ['', 'Painel'], guia: ['Ajuda', 'Como funciona'], frente1: ['Frentes', 'Conferência da Integração'], frente2: ['Frentes', 'Resumo de Tópicos'], frente3: ['Frentes', 'Base Consolidada'], regras: ['Gestão', 'Regras e parâmetros'], historico: ['Gestão', 'Histórico'], usuarios: ['Gestão', 'Usuários'], senha: ['Acesso', 'Trocar senha'] };
   function atualizaCrumbs(r) {
     const tx = document.getElementById('crumbsTx'), st = document.getElementById('crumbsSt');
     if (!tx) return;
@@ -292,34 +289,15 @@
   function botaoNova(fr) {
     const s = state[fr];
     if (!podeExecutar()) return '';
-    if (s.res && s.fluxo.status !== 'em_aprovacao') return `<div class="btns"><button type="button" class="btn ghost" data-action="nova-conf" data-fr="${fr}">+ Nova conferência</button></div>`;
+    if (s.res) return `<div class="btns"><button type="button" class="btn ghost" data-action="nova-conf" data-fr="${fr}">+ Nova conferência</button></div>`;
     if (!s.res && s.nova) return `<div class="btns"><button type="button" class="btn ghost" data-action="voltar-conf" data-fr="${fr}">Voltar para a última conferência</button></div>`;
     return '';
   }
-  const soExecutora = (inner) => (podeExecutar() ? inner : '<p class="small muted" style="margin-bottom:12px">Quem sobe os relatórios e processa é a executora.</p>' + roAbre(false) + inner + roFecha(false));
-  function blocoAprovacao(fr) {
-    const s = state[fr];
-    if (!s.res || s.fluxo.status !== 'em_aprovacao') return '';
-    if (podeAprovar(s)) return avalWs(fr) + decisaoBox(fr);
-    const f = s.fluxo, c = contagemAval(fr);
-    const minha = enviouEu(s) && separaFuncoes() && papel() !== 'admin';
-    return `<div class="alert warn"><div><b>Com ${esc(s.valPor)} para aprovação desde ${esc(f.envio.em)}.</b>${minha ? 'Você enviou esta conferência, então o aval e a aprovação ficam com outra pessoa. ' : ''}Aval até agora: ${int(c.sim + c.nao)} de ${int(c.total)} itens. Se ela devolver para ajuste, volta para a fila da executora.</div></div>`;
-  }
-  function camposEnvio(fr, s) {
-    if (!R.ativo) return `<label class="fld">Enviado por<input type="text" data-bind="${fr}.envPor" value="${esc(s.envPor)}"></label>
-          <label class="fld">Aprovação com<input type="text" data-bind="${fr}.valPor" value="${esc(s.valPor)}"></label>`;
-    const ap = R.aprovadoras.length ? R.aprovadoras : [s.valPor].filter(Boolean);
-    if (!ap.includes(s.valPor)) s.valPor = ap[0] || '';
-    return `<label class="fld">Enviado por<input type="text" value="${esc(R.me.nome)}" disabled></label>
-          <label class="fld">Aprovação com<select data-bind="${fr}.valPor">${ap.length ? ap.map((n) => `<option ${n === s.valPor ? 'selected' : ''}>${esc(n)}</option>`).join('') : '<option value="">Nenhuma aprovadora cadastrada</option>'}</select></label>`;
-  }
-
+  const soExecutora = (inner) => (podeExecutar() ? inner : '<p class="small muted" style="margin-bottom:12px">Seu perfil é de consulta. Quem sobe os relatórios e processa é quem executa.</p>' + roAbre(false) + inner + roFecha(false));
   // Envio dos arquivos: sozinho quando não há conferência; no fim da aba Relatórios ("Arquivos de entrada") quando há.
   function cardUpload(titulo, s, inner, resumo) {
-    const trava = s.res && s.fluxo.status === 'em_aprovacao';
-    const nota = trava ? '<p class="small muted" style="margin-bottom:12px">A conferência está com a aprovadora. Para subir arquivos novos, espere a aprovação ou a devolução.</p>'
-      : s.res && podeExecutar() ? '<p class="small muted" style="margin-bottom:12px">Para refazer esta conferência, suba os arquivos de novo e processe. Para outra rotina ou competência, use "+ Nova conferência" no topo da página.</p>' : '';
-    return `<div class="card" id="sec-arquivos"><div class="card-head"><h2>${esc(titulo)}</h2>${s.res ? `<span class="small muted">${resumo}</span>` : ''}</div>${nota}${trava ? roAbre(false) + inner + roFecha(false) : soExecutora(inner)}</div>`;
+    const nota = s.res && podeExecutar() ? '<p class="small muted" style="margin-bottom:12px">Para refazer esta conferência, suba os arquivos de novo e processe' + (aberta(s) ? ': as decisões dos itens que continuam são mantidas' : ': começa uma nova, e esta continua no histórico') + '. Para outra rotina ou competência, use "+ Nova conferência" no topo da página.</p>' : '';
+    return `<div class="card" id="sec-arquivos"><div class="card-head"><h2>${esc(titulo)}</h2>${s.res ? `<span class="small muted">${resumo}</span>` : ''}</div>${nota}${soExecutora(inner)}</div>`;
   }
 
   function listaArquivos(reports, exigidos) {
@@ -334,17 +312,15 @@
   function itensFila() {
     const fr = [['f1', 'frente1', 'Conferência da Integração', 'Frente 1'], ['f2', 'frente2', 'Resumo de Tópicos', 'Frente 2']];
     const out = fr.map(([k, rota, nome, n]) => {
-      const s = state[k], f = s.fluxo, st = f.status;
+      const s = state[k], f = s.fluxo;
       const det = k === 'f1' ? `${s.rotina === 'Baixa' ? 'Baixas' : 'Faturamento'} · ${compBR(s.competencia)}` : compBR(s.competencia);
       const b = { k, rota: k === 'f1' ? 'frente1/' + (s.rotina === 'Baixa' ? 'bx' : 'fat') : rota, nome, n, det };
-      if (!s.res) return { ...b, papel: 'exec', cls: 'q-exec', tag: pill('mute', 'Aguardando arquivos'), quem: s.envPor + ' (executora)', desde: '-', prox: 'Subir os relatórios e processar', acao: 'Abrir' };
-      const pe = k === 'f1' ? (() => { const d = progDecisoes(); return [d.feitas, d.total, 0]; })() : (() => { const u = s.res.unidades.length; return [u - difsF2(s.res).length, u, 0]; })();
-      if (st === 'rascunho') return { ...b, prog: pe, papel: 'exec', cls: 'q-exec', tag: pill('info', 'Em conferência'), quem: s.envPor + ' (executora)', desde: '-', prox: k === 'f1' ? `Registrar as decisões das ${int(s.res.kpis.pendentes)} pendências e enviar` : 'Conferir o check e enviar para aprovação', acao: 'Continuar' };
-      if (st === 'devolvido') return { ...b, prog: pe, papel: 'exec', cls: 'q-dev', tag: pill('bad', 'Devolvido para ajuste'), quem: s.envPor + ' (executora)', desde: f.devolucao.em, prox: 'Ajustar o que foi apontado e reenviar', acao: 'Ajustar' };
-      if (st === 'em_aprovacao') { const c = contagemAval(k); return { ...b, prog: [c.sim + c.nao, c.total, c.nao], papel: 'aprov', cls: 'q-aprov', tag: pill('warn', 'Aguardando aprovação'), quem: s.valPor + ' (aprovadora)', desde: f.envio.em, prox: `Dar o aval: ${int(c.sim + c.nao)} de ${int(c.total)} itens avaliados`, acao: 'Avaliar' }; }
-      return { ...b, prog: [contagemAval(k).total, contagemAval(k).total, 0], papel: 'fim', cls: 'q-ok', tag: pill('ok', 'Aprovado'), quem: f.aprovacao.por + ' (aprovou)', desde: f.aprovacao.em, prox: 'Baixar o relatório final', acao: 'Ver resultado' };
+      if (!s.res) return { ...b, papel: 'exec', tag: pill('mute', 'Aguardando arquivos'), quem: 'Subir os relatórios do mês', prox: 'Suba os relatórios e processe', acao: 'Abrir' };
+      const pe = k === 'f1' ? (() => { const d = progDecisoes(); return [d.feitas, d.total]; })() : (() => { const u = s.res.unidades.length; return [u - difsF2(s.res).length, u]; })();
+      if (aberta(s)) return { ...b, prog: pe, papel: 'exec', tag: pill('info', 'Em conferência'), quem: s.conf ? `Processada por ${s.conf.criado_por} em ${s.conf.criado_em}` : 'Processada neste navegador', prox: k === 'f1' ? (pe[1] > pe[0] ? `Faltam ${int(pe[1] - pe[0])} decisões` : 'Pronta para concluir') : 'Conferir o check e concluir', acao: 'Continuar' };
+      return { ...b, prog: pe, papel: 'fim', tag: pill('ok', 'Concluída'), quem: `Por ${fimDe(f).por} em ${fimDe(f).em}`, prox: 'Relatório final liberado', acao: 'Ver resultado' };
     });
-    out.push({ k: 'f3', rota: 'frente3', nome: 'Base Consolidada', n: 'Frente 3', det: 'sem prazo', papel: 'bloq', cls: '', tag: pill('mute', 'Aguarda Lyceum v10'), quem: '-', desde: '-', prox: 'Começa depois da atualização do Lyceum', acao: 'Ver' });
+    out.push({ k: 'f3', rota: 'frente3', nome: 'Base Consolidada', n: 'Frente 3', det: 'sem prazo', papel: 'bloq', tag: pill('mute', 'Em construção'), quem: 'Master Project', prox: 'Regras em validação com a Bianca', acao: 'Ver' });
     return out;
   }
 
@@ -353,90 +329,95 @@
     while (d.getDay() === 0 || d.getDay() === 6) d.setDate(d.getDate() + 1);
     return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
   }
+  // Cartão colorido do topo dos painéis. Com atributos vira botão; com href vira link.
+  const ICO = {
+    vez: '<path d="M4 5h16v14H4z"/><path d="M4 13h5l1.5 2h3L15 13h5"/>', pend: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5.5M12 16.2v.3"/>', ok: '<circle cx="12" cy="12" r="8.5"/><path d="m8 12.3 2.8 2.7L16 9.5"/>',
+    data: '<path d="M4 6h16v14H4zM4 10h16M8 3.5V7M16 3.5V7"/>', soma: '<path d="M5 19V9M12 19V5M19 19v-7"/>', gente: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 19c.8-3.4 3.4-5 6.5-5s5.7 1.6 6.5 5"/><path d="M16 4.8a3.5 3.5 0 0 1 0 6.4M18 14.4c1.8.7 3 2.2 3.5 4.6"/>', regra: '<path d="M4 6h16M4 12h10M4 18h7"/><circle cx="18" cy="15" r="3"/>',
+  };
+  function tile(l, v, sub, ico, cls = '', alvo = '') {
+    const tag = !alvo ? 'div' : /^href/.test(alvo) ? 'a' : 'button';
+    return `<${tag} class="tile ${cls}" ${tag === 'button' ? 'type="button" ' : ''}${alvo}><span class="tile-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">${ICO[ico] || ''}</svg></span><span class="tile-tx"><span class="l">${esc(l)}</span><span class="v">${v}</span>${sub ? `<span class="s">${sub}</span>` : ''}</span></${tag}>`;
+  }
+  // Rosca das decisões da Frente 1. A cor é sempre a da decisão; "Sem decisão" fica cinza.
+  const COR_DEC = { 'Reprocessar': '#1f6fae', 'Justificar': '#d28027', 'Criar regra': '#7a5ea8', 'Abrir chamado': '#0b9484' };
+  function roscaDecisoes() {
+    const s = state.f1, d = progDecisoes();
+    if (!s.res || !d.total) return `<p class="muted">${s.res ? 'Nenhuma pendência nesta conferência.' : 'Aparece quando a conferência da Frente 1 for processada.'}</p>`;
+    const partes = DECISOES.map((n) => [n, s.res.pendencias.filter((p) => (s.decisoes[p.idOp] || {}).decisao === n).length, COR_DEC[n]]).concat([['Sem decisão', d.faltam, '#c3cedb']]);
+    const C = 2 * Math.PI * 46, vis = partes.filter((x) => x[1]), folga = vis.length > 1 ? 2.5 : 0; let ini = 0;
+    const arcos = vis.map(([n, q, cor]) => { const t = (q / d.total) * C, a = `<circle cx="60" cy="60" r="46" fill="none" stroke="${cor}" stroke-width="15" stroke-dasharray="${Math.max(t - folga, 1).toFixed(2)} ${C.toFixed(2)}" stroke-dashoffset="${(-ini).toFixed(2)}"><title>${esc(n)}: ${int(q)} (${pct(q, d.total)})</title></circle>`; ini += t; return a; }).join('');
+    return `<div class="rosca"><svg viewBox="0 0 120 120" role="img" aria-label="${int(d.feitas)} de ${int(d.total)} pendências com decisão"><g transform="rotate(-90 60 60)">${arcos}</g><text x="60" y="60" class="rosca-n">${pct(d.feitas, d.total)}</text><text x="60" y="75" class="rosca-t">decididas</text></svg>
+      <ul>${partes.map(([n, q, cor]) => `<li><i style="background:${cor}"></i><span>${esc(n)}</span><b>${int(q)}</b></li>`).join('')}</ul></div>`;
+  }
+  // Colunas: pendências por dia da operação. O clique abre a lista já filtrada no dia.
+  function colunasDia() {
+    const r = state.f1.res;
+    if (!r || !r.pendencias.length) return `<p class="muted">${r ? 'Nenhuma pendência nesta conferência.' : 'Aparece quando a conferência da Frente 1 for processada.'}</p>`;
+    const q = new Map(r.matriz.dias.map((d) => [d, [0, 0]]));
+    r.pendencias.forEach((p) => { const g = q.get(p.dia) || [0, 0]; g[0]++; g[1] += p.valor || 0; q.set(p.dia, g); });
+    const l = [...q.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)), max = Math.max(...l.map((x) => x[1][0])), poucos = l.length <= 16;
+    return `<div class="cols" role="group" aria-label="Pendências por dia">${l.map(([d, [n, v]]) => `<button type="button" class="col-d" data-action="f1-ir-dia" data-d="${esc(d)}" ${n ? '' : 'disabled'} title="${esc(dataBR(d))}: ${int(n)} pendência(s) · ${esc(brl(v))}" aria-label="${esc(dataBR(d))}: ${int(n)} pendências"><span class="col-n">${n && (poucos || n === max) ? int(n) : ''}</span><i style="height:${n ? Math.max(3, (n / max) * 100) : 0}%"></i><small>${esc(d.slice(8, 10) || '?')}</small></button>`).join('')}</div>`;
+  }
+  const tituloF1 = () => (state.f1.res ? `<span class="small muted">Frente 1 · ${esc(ROT_NOME(rotinaAberta()))} ${esc(compBR(state.f1.competencia))}</span>` : '');
+  const ATO = { 'Concluído': 'concluída', Aprovado: 'aprovada', Devolvido: 'devolvida' };
+  const concluiu = (x) => ['Concluído', 'Aprovado'].includes(x.status || 'Aprovado');
+
   function vInicio() {
-    const fila = itensFila(), hist = historico();
-    fila.forEach((q) => { q.minha = (q.papel === 'aprov' && podeAprovar(state[q.k])) || (q.papel === 'exec' && podeExecutar()); });
-    const minhas = fila.filter((q) => q.minha), ver = '';
-    const comAprov = fila.filter((q) => q.papel === 'aprov').length;
+    const fila = itensFila(), hist = historico(), exec = podeExecutar();
+    const ordem = { exec: 0, fim: 1, bloq: 2 };
+    const minhas = fila.filter((q) => q.papel === 'exec'), primeiro = minhas.find((q) => state[q.k].res) || minhas[0];
     const nome = R.ativo ? R.me.nome.split(/\s+/)[0] : '';
     const hr = new Date().getHours(), saud = hr < 12 ? 'Bom dia' : hr < 18 ? 'Boa tarde' : 'Boa noite';
     const mes = new Date().toLocaleDateString('pt-BR', { month: '2-digit', year: 'numeric' });
-    const doMes = (x) => String(x.em || '').slice(3, 10) === mes;
-    const aprovMes = hist.filter((x) => (x.status || 'Aprovado') === 'Aprovado' && doMes(x)).length, devMes = hist.filter((x) => x.status === 'Devolvido' && doMes(x)).length;
-    const comExec = fila.filter((q) => q.papel === 'exec').length, devolvidas = fila.filter((q) => q.cls === 'q-dev').length;
-    const primeiro = minhas[0];
-    const sub = minhas.length ? `${minhas.length === 1 ? 'Uma etapa espera' : int(minhas.length) + ' etapas esperam'} por você.` : 'Nada esperando por você agora.';
-    const barra = (q) => (q.prog ? `<div class="prog"><div class="bar"><i style="width:${q.prog[1] ? ((q.prog[0] - q.prog[2]) / q.prog[1]) * 100 : 0}%"></i><i class="n" style="width:${q.prog[1] ? (q.prog[2] / q.prog[1]) * 100 : 0}%"></i></div><span>${int(q.prog[0])} de ${int(q.prog[1])}</span></div>` : '<span class="muted small">sem progresso para mostrar</span>');
-    const ponto = (st) => (st === 'Aprovado' ? 'ok' : 'bad');
-    const linhaFila = (q, vez) => `<div class="fl-row ${vez ? 'vez' : ''}"><div class="fr"><b>${esc(q.nome)}</b><small>${esc(q.n)} · ${esc(q.det)}</small></div><div class="fl-sit">${vez ? pill('warn', 'Sua vez') : q.tag}<small>${esc(q.quem)}${q.desde !== '-' ? ' · desde ' + esc(q.desde) : ''}</small></div><div class="fl-prog">${barra(q)}<small>${esc(q.prox)}</small></div><a class="btn ${vez ? 'p' : 'ghost'} sm" href="#${q.rota}">${esc(q.acao)}</a></div>`;
-    const blocos = [
-      ['vez', 'É a sua vez', '#d28027', fila.filter((q) => q.minha && q.papel !== 'fim'), 'Nada esperando por você agora.'],
-      ['outros', 'Com a aprovadora ou a executora', '#5b7fa3', fila.filter((q) => !(q.minha && q.papel !== 'fim') && q.papel !== 'fim'), 'Nenhuma conferência com outra pessoa.'],
-      ['fim', 'Concluídas', '#2e8b5e', fila.filter((q) => q.papel === 'fim'), 'Nenhuma conferência aprovada em aberto. As aprovadas ficam também no histórico.'],
-    ];
-    return `<div class="hello"><div><h1>${saud}${nome ? ', ' + esc(nome) : ''}</h1><p>${sub}${devolvidas ? ` ${devolvidas === 1 ? 'Uma conferência voltou' : devolvidas + ' conferências voltaram'} para ajuste.` : ' Nenhuma devolução em aberto.'} Próximo fechamento: ${proxFechamento()} (Faturamento, 1º dia útil).</p></div>
-        ${primeiro ? `<a class="btn" href="#${primeiro.rota}">${esc(primeiro.acao)}: ${esc(primeiro.nome)} <span aria-hidden="true">→</span></a>` : ''}</div>
-      <div class="kcards">
-        ${kcBtn('Sua vez', int(minhas.length), primeiro ? esc(primeiro.nome) : 'nada pendente', 'data-action="fila-ver" data-v="minha"', ver === 'minha', 'vez')}
-        ${kcBtn('Com a executora', int(comExec), 'subir, conferir ou ajustar', 'data-action="fila-ver" data-v="exec"', ver === 'exec')}
-        ${kcBtn('Com a aprovadora', int(comAprov), 'aval e decisão', 'data-action="fila-ver" data-v="aprov"', ver === 'aprov')}
-        ${kcBtn('Aprovadas no mês', int(aprovMes), devMes ? int(devMes) + ' devolução(ões) no mês' : 'nenhuma devolução no mês', 'data-action="hist-ir" data-v="Aprovado"', false, 'ok')}
+    const noMes = hist.filter((x) => concluiu(x) && String(x.em || '').slice(3, 10) === mes).length;
+    const d = progDecisoes(), k = state.f1.res && state.f1.res.kpis;
+    const barra = (q) => (q.prog && q.prog[1] ? `<div class="prog"><div class="bar"><i style="width:${(q.prog[0] / q.prog[1]) * 100}%"></i></div><span>${int(q.prog[0])} de ${int(q.prog[1])}</span></div>` : '');
+    const linha = (q) => { const vez = exec && q === primeiro; return `<div class="fl-row ${vez ? 'vez' : ''}"><div class="fr"><b>${esc(q.nome)}</b><small>${esc(q.n)} · ${esc(q.det)}</small></div><div class="fl-sit">${q.tag}<small>${esc(q.quem)}</small></div><div class="fl-prog">${barra(q)}<small>${esc(q.prox)}</small></div><a class="btn ${vez ? 'p' : 'ghost'} sm" href="#${q.rota}">${esc(q.acao)}</a></div>`; };
+    return `<div class="hello"><div><h1>${saud}${nome ? ', ' + esc(nome) : ''}</h1><p>${minhas.length ? `${minhas.length === 1 ? 'Uma conferência para fazer' : int(minhas.length) + ' conferências para fazer'}.` : 'Tudo concluído por aqui.'}</p></div>
+        <div class="btns">${R.ativo ? '<button type="button" class="btn ghost" data-action="sync">Atualizar</button>' : ''}${primeiro && exec ? `<a class="btn p" href="#${primeiro.rota}">${esc(primeiro.acao)}: ${esc(primeiro.nome)}</a>` : ''}</div></div>
+      <div class="tiles">
+        ${tile('Para fazer', int(minhas.length), primeiro ? esc(primeiro.nome) : 'nada pendente', 'vez', 't1', primeiro ? `href="#${primeiro.rota}"` : '')}
+        ${tile('Pendências sem decisão', k ? int(d.faltam) : '-', k ? `de ${int(d.total)} · ${brl(k.valorPendente)}` : 'sem conferência da Frente 1', 'pend', 't2', k && d.faltam ? 'data-action="f1-ver-sem-dec"' : '')}
+        ${tile('Concluídas no mês', int(noMes), 'ver no histórico', 'ok', 't3', 'data-action="hist-ir" data-v="Concluído"')}
+        ${tile('Próximo fechamento', proxFechamento(), 'Faturamento, 1º dia útil', 'data', 't4')}
       </div>
-      ${blocos.map(([id, tit, cor, lista, vazio]) => `<section class="card fila-bloco" id="bloco-${id}"><div class="card-head"><h2><span class="fb-pt" style="background:${cor}" aria-hidden="true"></span>${tit} <span class="bdg mute">${int(lista.length)}</span></h2>${id === 'vez' && R.ativo ? '<button type="button" class="btn ghost sm" data-action="sync">Atualizar</button>' : ''}</div>
-        ${lista.length ? `<div class="fila-l">${lista.map((q) => linhaFila(q, id === 'vez')).join('')}</div>` : `<p class="muted fila-vazio">${vazio}</p>`}</section>`).join('')}
-      <div class="duas">
-        <section class="card"><div class="card-head"><h2>Atividade recente</h2><a class="btn ghost sm" href="#historico">Ver histórico</a></div>
-          ${hist.length ? `<ol class="ativ">${hist.slice(0, 5).map((x) => `<li><span class="pt ${ponto(x.status || 'Aprovado')}" aria-hidden="true"></span><span><b>${esc(x.frente)} ${esc(compBR(x.competencia))}</b> ${(x.status || 'Aprovado') === 'Aprovado' ? 'aprovada' : 'devolvida'} por ${esc(x.por)}${x.obs ? ': ' + esc(x.obs.slice(0, 90)) : ''}<small>${esc(x.em)}</small></span></li>`).join('')}</ol>` : '<p class="muted">Nenhuma aprovação registrada ainda.</p>'}</section>
-        <section class="card"><div class="card-head"><h2>Como o fluxo anda</h2><a class="btn ghost sm" href="#guia">Como funciona</a></div>
-          <ol class="passos">${[['Envio', 'sobe os relatórios'], ['Conferência', 'portal cruza e aponta'], ['Aval', 'item a item, aprova ou devolve'], ['Resultado', 'relatório e Excel']].map(([t, d], i) => `<li><b>${i + 1} · ${t}</b><span>${d}</span></li>`).join('')}</ol></section>
+      <div class="dash">
+        <section class="card d8"><div class="card-head"><h2>Conferências</h2></div><div class="fila-l">${fila.slice().sort((a, b) => ordem[a.papel] - ordem[b.papel]).map(linha).join('')}</div></section>
+        <section class="card d4"><div class="card-head"><h2>Decisões</h2>${tituloF1()}</div>${roscaDecisoes()}</section>
+        <section class="card d8"><div class="card-head"><h2>Pendências por dia</h2>${tituloF1()}</div>${colunasDia()}</section>
+        <section class="card d4"><div class="card-head"><h2>Atividade recente</h2><a class="btn ghost sm" href="#historico">Ver histórico</a></div>
+          ${hist.length ? `<ol class="ativ">${hist.slice(0, 5).map((x) => `<li><span class="pt ${concluiu(x) ? 'ok' : 'bad'}" aria-hidden="true"></span><span><b>${esc(x.frente)} ${esc(compBR(x.competencia))}</b> ${esc(ATO[x.status || 'Aprovado'] || x.status)} por ${esc(x.por)}<small>${esc(x.em)}</small></span></li>`).join('')}</ol>` : '<p class="muted">Nenhuma conferência concluída ainda.</p>'}</section>
       </div>`;
   }
 
   // ======================================================== COMO FUNCIONA
   const FR_ATUAL = () => (state.rota === 'frente2' ? 'f2' : 'f1');
-  const NOME_PAPEL = { admin: 'administradora', executora: 'executora', aprovadora: 'aprovadora', ambos: 'executa e aprova' };
+  const NOME_PAPEL = { admin: 'administradora', executora: 'executa', aprovadora: 'consulta', ambos: 'executa' };
 
-  // O que a pessoa logada precisa fazer agora nesta frente.
+  // O passo a passo de "Como fazer", conforme a situação da conferência.
   function passoAgora(fr) {
-    const s = state[fr], st = s.fluxo.status, f1 = fr === 'f1';
-    const exec = podeExecutar(), aprov = s.res && podeAprovar(s);
-    const quemAprova = s.valPor || 'a aprovadora';
-    if (!s.res) return exec
-      ? { vez: true, t: 'Subir os relatórios e processar', p: f1
-        ? ['Escolha a rotina (Faturamento no 1º dia útil, Baixas no 4º dia útil) e a competência.', 'Arraste os três relatórios: Integração do Protheus, Movimentação Contábil do Lyceum e Razão do Protheus. Pode ser um Excel só, com as abas.', 'Clique em "Processar conferência". Os arquivos são lidos no seu computador e só o resultado vai para o portal.']
-        : ['Escolha a competência.', 'Arraste o Razão do Protheus (contas de resultado) e a Base de Alunos do BI. Pode ser a exportação direta do BI (aba Export), sem tratar. A lista de alunos do Lyceum é opcional.', 'Clique em "Gerar resumo".'] }
-      : { vez: false, t: 'Aguardando a executora', p: ['A executora sobe os relatórios e processa. Quando ela enviar para aprovação, a conferência aparece na sua fila de trabalho.'] };
-    if (st === 'rascunho') return exec
-      ? { vez: true, t: f1 ? 'Conferir e registrar as decisões' : 'Conferir o resumo', p: f1
-        ? ['Na Visão geral, veja os indicadores e a matriz unidade x dia. As células vermelhas são os dias e as unidades com pendência: o clique leva para essas pendências. Os tipos sem regra ficam em "Regras aplicadas".', 'Na aba "Pendências", registre uma decisão para cada operação: Reprocessar, Justificar, Criar regra ou Abrir chamado, com observação quando ajudar. O filtro "Sem decisão" mostra o que falta. Tudo é salvo sozinho.', `Clique em "Enviar para aprovação" na faixa do topo ou na aba "Aprovação", onde você escolhe ${esc(quemAprova)} e deixa um comentário. Dá para enviar sem todas as decisões: o portal avisa quantas faltam.`]
-        : ['Na Visão geral, confira os indicadores e o consolidado (o detalhe por unidade fica na sub-aba ao lado).', 'Na aba "Check e exceções", veja o razão x resumo, os alunos BI x resumo e os lançamentos sem aluno, fora das unidades ou sem tópico.', `Clique em "Enviar para aprovação" na faixa do topo ou na aba "Aprovação", onde você escolhe ${esc(quemAprova)}.`] }
-      : { vez: false, t: 'Em conferência com a executora', p: ['A executora está registrando as decisões. Quando ela enviar, a conferência aparece na sua fila de trabalho.'] };
-    if (st === 'devolvido') return exec
-      ? { vez: true, t: 'Ajustar o que foi devolvido', p: ['Leia o motivo da devolução na aba "Aprovação". Os itens em desacordo aparecem em vermelho nas tabelas, com a observação da aprovadora.', 'Ajuste as decisões. Se precisar de arquivos novos, suba e processe de novo em "Arquivos de entrada", na aba "Relatórios": o trâmite e o aval dos itens que continuam são mantidos.', 'Clique em "Reenviar para aprovação" na faixa do topo ou na aba "Aprovação".'] }
-      : { vez: false, t: 'Devolvido para a executora', p: ['A conferência voltou para ajuste. Quando a executora reenviar, ela aparece na sua fila de trabalho, já filtrada nos itens em desacordo.'] };
-    if (st === 'em_aprovacao') return aprov
-      ? { vez: true, t: 'Dar o aval e decidir', p: [`Na aba "Aprovação", no painel "Aval da aprovadora", avalie cada item: De acordo (tecla A) ou Não de acordo (tecla N). Use as setas para navegar. Ao marcar de acordo, o portal já vai para o próximo item.`, 'Em item com problema, marque Não de acordo e escreva a observação: ela volta junto com a devolução.', 'Em "Decisão final", logo abaixo do painel, marque a confirmação de que revisou e clique em "Aprovar". Se algum item estiver em desacordo, use "Devolver para ajuste".'] }
-      : { vez: false, t: `Com ${esc(quemAprova)} para aprovação`, p: [enviouEu(s) && separaFuncoes() && papel() !== 'admin' ? 'Você enviou esta conferência e os parâmetros pedem aprovação por outra pessoa. Enquanto isso, as decisões ficam travadas.' : 'A aprovadora está dando o aval item a item. Se ela devolver, a conferência volta para a sua fila com os itens marcados.'] };
-    return { vez: true, t: 'Aprovado: pegar o resultado final', p: [`Na aba "Relatórios", baixe o relatório em HTML (com o carimbo da aprovação) e o Excel${f1 ? ', e a lista de reprocessamento só com os dias e unidades pendentes' : ' com uma aba por unidade'}.`, 'O relatório também fica guardado no "Histórico de aprovações" para qualquer pessoa reabrir.', 'Para conferir outra rotina ou outra competência, clique em "+ Nova conferência" no topo da página. Esta aprovação continua guardada no histórico.'] };
+    const s = state[fr], f1 = fr === 'f1';
+    if (!s.res) return f1
+      ? ['Escolha a rotina (Faturamento no 1º dia útil, Baixas no 4º dia útil) e a competência.', 'Arraste os três relatórios: Integração do Protheus, Movimentação Contábil do Lyceum e Razão do Protheus. Pode ser um Excel só, com as abas.', 'Clique em "Processar conferência". Os arquivos são lidos no seu computador e só o resultado vai para o portal.']
+      : ['Escolha a competência.', 'Arraste o Razão do Protheus (contas de resultado) e a Base de Alunos do BI. Pode ser a exportação direta do BI (aba Export), sem tratar. A lista de alunos do Lyceum é opcional.', 'Clique em "Gerar resumo".'];
+    if (aberta(s)) return f1
+      ? ['Na Visão geral, veja onde estão as pendências. O clique numa célula, barra ou coluna abre a lista já filtrada.', 'Na aba "Pendências", registre a decisão de cada operação: Reprocessar, Justificar, Criar regra ou Abrir chamado. Dá para decidir em lote. Tudo é salvo sozinho.', 'Terminou? Clique em "Concluir conferência". O relatório final sai na hora, sem aprovação de outra pessoa.']
+      : ['Na Visão geral, confira os indicadores e o consolidado. O clique num valor abre as contas que formam ele.', 'Na aba "Check e exceções", veja o razão x resumo, os alunos e os lançamentos que precisam de análise.', 'Terminou? Clique em "Concluir conferência". O relatório final sai na hora, sem aprovação de outra pessoa.'];
+    return [`Na aba "Relatório final", baixe o relatório em HTML e o Excel${f1 ? '' : ' com uma aba por unidade'}.`, 'O relatório também fica guardado no "Histórico" para qualquer pessoa reabrir.', 'Para conferir outra rotina ou competência, clique em "+ Nova conferência" no topo da página.'];
   }
 
   // ---------- abas por assunto ----------
-  // Cada frente tem cinco abas fixas; o andamento do trabalho fica numa barra fixa logo abaixo delas.
+  // Cada frente tem quatro abas fixas; o andamento do trabalho fica no cabeçalho.
   const ABAS = {
-    f1: [['visao', 'Visão geral'], ['pend', 'Pendências'], ['regras', 'Regras aplicadas'], ['aprov', 'Aprovação'], ['rel', 'Relatórios']],
-    f2: [['visao', 'Visão geral'], ['chk', 'Check e exceções'], ['regras', 'Regras aplicadas'], ['aprov', 'Aprovação'], ['rel', 'Relatórios']],
+    f1: [['visao', 'Visão geral'], ['pend', 'Pendências'], ['regras', 'Regras aplicadas'], ['rel', 'Relatório final']],
+    f2: [['visao', 'Visão geral'], ['chk', 'Check e exceções'], ['regras', 'Regras aplicadas'], ['rel', 'Relatório final']],
   };
-  const ALVO_ABA = { 'sec-visao': 'visao', 'sec-cons': 'visao', 'sec-det': 'visao', 'sec-pend': 'pend', 'sec-pre': 'regras', 'sec-just': 'regras', 'sec-regras': 'regras', 'sec-check': 'chk', 'sec-aprov': 'aprov', 'sec-tramite': 'aprov', 'sec-final': 'rel', 'sec-reproc': 'rel', 'sec-arquivos': 'rel' };
+  const ALVO_ABA = { 'sec-visao': 'visao', 'sec-cons': 'visao', 'sec-det': 'visao', 'sec-pend': 'pend', 'sec-pre': 'regras', 'sec-just': 'regras', 'sec-regras': 'regras', 'sec-check': 'chk', 'sec-tramite': 'rel', 'sec-final': 'rel', 'sec-reproc': 'rel', 'sec-arquivos': 'rel' };
   const ALVO_SUB = { 'sec-cons': 'cons', 'sec-det': 'det' };
-  const abaDoAlvo = (alvo) => (/^(decisao|avalws)-/.test(alvo) ? 'aprov' : ALVO_ABA[alvo] || null);
+  const abaDoAlvo = (alvo) => ALVO_ABA[alvo] || null;
   const chaveAba = (s) => (s.res ? 'r' : 'x') + s.fluxo.status;
-  // Aba de abertura conforme a situação: rascunho na área de trabalho, aprovação e devolução em Aprovação, aprovado em Relatórios.
-  function abaAuto(fr) {
-    const st = state[fr].fluxo.status;
-    if (st === 'em_aprovacao' || st === 'devolvido') return 'aprov';
-    if (st === 'aprovado') return 'rel';
-    return fr === 'f1' ? 'pend' : 'chk';
-  }
+  // Aba de abertura: a área de trabalho enquanto está aberta, o relatório final depois de concluída.
+  const abaAuto = (fr) => (aberta(state[fr]) ? (fr === 'f1' ? 'pend' : 'chk') : 'rel');
   // A aba escolhida vale enquanto a conferência não muda de situação; depois volta para a aba da vez.
   const abaAtual = (fr) => { const s = state[fr]; return s.res && s.aba && s.abaKey === chaveAba(s) && ABAS[fr].some(([id]) => id === s.aba) ? s.aba : abaAuto(fr); };
   function irAba(fr, aba, sub) { const s = state[fr]; s.aba = aba; s.abaKey = chaveAba(s); if (sub) s.sub = sub; }
@@ -451,17 +432,15 @@
 
   // Linha de apoio de cada aba (o número que importa ali) e a marca: alerta (laranja) ou ok (verde).
   function infoAbas(fr) {
-    const s = state[fr], r = s.res, st = s.fluxo.status, edita = st === 'rascunho' || st === 'devolvido';
-    const ca = contagemAval(fr);
-    const aprov = { t: STATUS_FLUXO[st][1], m: (st === 'devolvido' && podeExecutar()) || (st === 'em_aprovacao' && podeAprovar(s)) ? 'alerta' : st === 'aprovado' ? 'ok' : '', n: st === 'em_aprovacao' ? ca.sem || null : st === 'devolvido' ? ca.nao || null : null };
-    const rel = { t: st === 'aprovado' ? 'relatório e Excel liberados' : 'liberados após a aprovação', m: st === 'aprovado' ? 'ok' : '', n: null };
+    const s = state[fr], r = s.res, edita = aberta(s);
+    const rel = { t: edita ? 'liberado quando concluir' : 'relatório e Excel liberados', m: edita ? '' : 'ok', n: null };
     if (fr === 'f1') {
       const k = r.kpis, d = progDecisoes();
       return {
         visao: { t: `${int(k.total)} operações · ${int(k.pendentes)} pendentes`, m: '', n: k.pendentes || null },
         pend: { t: d.total ? `${int(d.feitas)} de ${int(d.total)} com decisão` : 'nenhuma pendência', m: !d.faltam ? 'ok' : edita ? 'alerta' : '', n: d.total ? (d.faltam || d.total) : null },
         regras: { t: `${r.semRegra.length ? int(r.semRegra.length) + ' tipo(s) sem regra' : 'todos os tipos com regra'} · ${int(k.justificado)} justificadas`, m: r.semRegra.length ? 'alerta' : '', n: r.semRegra.length || null },
-        aprov, rel,
+        rel,
       };
     }
     const difs = difsF2(r), re = (r.realocacoes || []).length, aj = (r.ajustesAplicados || []).length;
@@ -469,7 +448,7 @@
       visao: { t: `${int(r.unidades.length)} unidades · ${int(r.topicos.length)} tópicos`, m: '', n: r.unidades.length },
       chk: { t: difs.length ? `${int(difs.length)} unidade(s) com diferença` : `${int(r.unidades.length)} de ${int(r.unidades.length)} unidades batem`, m: difs.length ? 'alerta' : 'ok', n: difs.length || null },
       regras: { t: re || aj ? `${int(re)} realocação(ões) · ${int(aj)} ajuste(s)` : 'nenhuma aplicada', m: '', n: re + aj || null },
-      aprov, rel,
+      rel,
     };
   }
   function abasInner(fr) {
@@ -480,51 +459,34 @@
     }).join('');
   }
   const barraProg = (feito, total, nao = 0) => `<span class="and-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${feito}"><i style="width:${total ? ((feito - nao) / total) * 100 : 0}%"></i>${nao ? `<i class="n" style="width:${(nao / total) * 100}%"></i>` : ''}</span>`;
-  // Quatro passos clicáveis: Arquivos, Conferência, Aprovação e Relatório final.
+  // Três passos clicáveis: Arquivos, Conferência e Relatório final.
   function passos4(fr) {
-    const s = state[fr], st = s.res ? s.fluxo.status : 'vazio', f1 = fr === 'f1';
-    let conf = ['fut', 'Depois dos arquivos'], ap = ['fut', 'Depois do envio'];
-    if (st === 'rascunho' || st === 'devolvido') {
-      const falta = f1 ? progDecisoes().faltam : difsF2(s.res).length;
-      conf = ['agora', st === 'devolvido' ? 'Devolvida: ajustar' : !falta ? 'Pronta para enviar' : f1 ? `Faltam ${int(falta)} decisões` : `${int(falta)} unidade(s) com diferença`];
-      if (st === 'devolvido') ap = ['volta', 'Devolvida por ' + s.fluxo.devolucao.por];
-    } else if (s.res) conf = ['ok', 'Enviada'];
-    if (st === 'em_aprovacao') { const c = contagemAval(fr); ap = ['agora', `Com a aprovadora · ${int(c.sim + c.nao)} de ${int(c.total)}`]; }
-    if (st === 'aprovado') ap = ['ok', 'Aprovada'];
+    const s = state[fr], f1 = fr === 'f1', fim = s.res && !aberta(s), falta = !s.res ? 0 : f1 ? progDecisoes().faltam : difsF2(s.res).length;
+    const conf = !s.res ? ['fut', 'Depois dos arquivos'] : fim ? ['ok', 'Concluída'] : ['agora', !falta ? 'Pronta para concluir' : f1 ? `Faltam ${int(falta)} decisões` : `${int(falta)} unidade(s) com diferença`];
     const itens = [
       ['Arquivos', s.res ? ['ok', 'Carregados'] : ['agora', 'Suba e processe'], 'data-action="ir-secao" data-alvo="sec-arquivos"'],
       ['Conferência', conf, `data-action="aba" data-v="${f1 ? 'pend' : 'chk'}"`],
-      ['Aprovação', ap, 'data-action="aba" data-v="aprov"'],
-      ['Relatório final', st === 'aprovado' ? ['ok', 'Liberado'] : ['fut', 'Depois da aprovação'], 'data-action="aba" data-v="rel"'],
+      ['Relatório final', fim ? ['ok', 'Liberado'] : ['fut', 'Quando concluir'], 'data-action="aba" data-v="rel"'],
     ];
-    return itens.map(([t, [c, info], acao], i) => `<li><button type="button" class="ps ps-${c}" ${s.res ? acao + ` data-fr="${fr}"` : 'disabled'} ${c === 'agora' ? 'aria-current="step"' : ''}><span class="bola" aria-hidden="true">${c === 'ok' ? '✓' : c === 'volta' ? '!' : i + 1}</span><span class="ps-tx"><b>${t}</b><small>${esc(info)}</small></span></button></li>`).join('');
+    return itens.map(([t, [c, info], acao], i) => `<li><button type="button" class="ps ps-${c}" ${s.res ? acao + ` data-fr="${fr}"` : 'disabled'} ${c === 'agora' ? 'aria-current="step"' : ''}><span class="bola" aria-hidden="true">${c === 'ok' ? '✓' : i + 1}</span><span class="ps-tx"><b>${t}</b><small>${esc(info)}</small></span></button></li>`).join('');
   }
-  // Faixa "de quem é a vez", com um único botão laranja para o próximo passo.
+  // Faixa do próximo passo, com um único botão laranja.
   function vezInner(fr) {
-    const s = state[fr], f1 = fr === 'f1', exec = podeExecutar(), g = passoAgora(fr), st = s.res ? s.fluxo.status : 'vazio';
-    const B = (txt, attrs) => `<button type="button" class="btn p" ${attrs}>${txt}</button>`;
-    let tit = '', det = '', bar = '', bt = '', calma = false;
-    if (!s.res) {
-      if (exec) { tit = 'Sua vez.'; det = f1 ? 'Escolha a rotina e a competência, suba os três relatórios e processe.' : 'Suba o razão e a base de alunos e gere o resumo.'; bt = B('Escolher arquivos', `data-action="upload" data-alvo="${fr}"`); }
-      else { calma = true; tit = 'Com a executora.'; det = 'Ela sobe os relatórios e processa. Quando enviar, a conferência aparece na sua fila.'; }
-    } else if (st === 'rascunho' || st === 'devolvido') {
-      const dev = st === 'devolvido';
-      if (f1) {
-        const d = progDecisoes(); det = d.total ? `${int(d.feitas)} de ${int(d.total)} decisões registradas.` : 'Nenhuma pendência para decidir.'; if (d.total) bar = barraProg(d.feitas, d.total);
-        if (exec) { tit = dev ? 'Devolvido para você.' : d.faltam ? 'Sua vez.' : 'Tudo decidido.'; bt = d.faltam ? B('Decidir a próxima', 'data-action="f1-proxima"') : B(dev ? 'Reenviar para aprovação' : 'Enviar para aprovação', 'data-action="fluxo-enviar" data-fr="f1"'); }
-      } else {
-        const n = s.res.unidades.length, df = difsF2(s.res).length; det = `Check: ${int(n - df)} de ${int(n)} unidades batem.`; bar = barraProg(n - df, n);
-        if (exec) { tit = dev ? 'Devolvido para você.' : 'Sua vez.'; bt = B(dev ? 'Reenviar para aprovação' : 'Enviar para aprovação', 'data-action="fluxo-enviar" data-fr="f2"'); }
-      }
-      if (dev) det = `${esc(s.fluxo.devolucao.por)} devolveu em ${esc(s.fluxo.devolucao.em)}. ${det}`;
-      if (!exec) { calma = true; tit = 'Com a executora.'; det += ' Você pode consultar e comentar enquanto isso.'; }
-    } else if (st === 'em_aprovacao') {
-      const c = contagemAval(fr); bar = barraProg(c.sim + c.nao, c.total, c.nao);
-      det = `${int(c.sim + c.nao)} de ${int(c.total)} itens avaliados${c.nao ? ` · ${int(c.nao)} não de acordo` : ''}.`;
-      if (podeAprovar(s)) { tit = 'Sua vez. Confira os itens e dê o aval.'; bt = B('Dar o aval', `data-action="ir-secao" data-fr="${fr}" data-alvo="avalws-${fr}"`); }
-      else { calma = true; tit = `Com ${esc(s.valPor || 'a aprovadora')}.`; det += ' Você pode consultar e comentar enquanto isso.'; }
-    } else { tit = 'Conferência concluída.'; det = `Aprovada por ${esc(s.fluxo.aprovacao.por)} em ${esc(s.fluxo.aprovacao.em)}.`; bt = B('Abrir relatório', `data-action="fluxo-abrir" data-fr="${fr}"`); }
-    const como = `<details class="vez-como"><summary>Como fazer</summary><p class="small"><b>${g.t}</b></p><ol>${g.p.map((x) => `<li>${x}</li>`).join('')}</ol><a href="#guia" class="small">Como funciona o fluxo</a></details>`;
+    const s = state[fr], f1 = fr === 'f1', exec = podeExecutar();
+    const B = (txt, attrs, cls = 'p') => `<button type="button" class="btn ${cls}" ${attrs}>${txt}</button>`;
+    const fim = (cls) => B('Concluir conferência', `data-action="fluxo-concluir" data-fr="${fr}"`, cls);
+    let tit = '', det = '', bar = '', bt = '', calma = !exec;
+    if (!s.res) { tit = 'Comece pelos arquivos.'; det = f1 ? 'Escolha a rotina e a competência, suba os três relatórios e processe.' : 'Suba o razão e a base de alunos e gere o resumo.'; bt = exec ? B('Escolher arquivos', `data-action="upload" data-alvo="${fr}"`) : ''; }
+    else if (!aberta(s)) { tit = 'Conferência concluída.'; det = `Por ${esc(fimDe(s.fluxo).por)} em ${esc(fimDe(s.fluxo).em)}.`; bt = B('Abrir relatório', `data-action="fluxo-abrir" data-fr="${fr}"`); }
+    else if (f1) {
+      const d = progDecisoes(); tit = !d.total ? 'Nenhuma pendência.' : d.faltam ? `Faltam ${int(d.faltam)} decisões.` : 'Tudo decidido.';
+      det = d.total ? `${int(d.feitas)} de ${int(d.total)} registradas.` : 'Pode concluir.'; if (d.total) bar = barraProg(d.feitas, d.total);
+      if (exec) bt = d.faltam ? B('Decidir a próxima', 'data-action="f1-proxima"') + fim('ghost') : fim();
+    } else {
+      const n = s.res.unidades.length, df = difsF2(s.res).length; tit = df ? `${int(df)} unidade(s) com diferença.` : 'Check fechado.'; det = `${int(n - df)} de ${int(n)} unidades batem.`; bar = barraProg(n - df, n);
+      if (exec) bt = fim();
+    }
+    const como = `<details class="vez-como"><summary>Como fazer</summary><ol>${passoAgora(fr).map((x) => `<li>${x}</li>`).join('')}</ol></details>`;
     return { html: `<div class="vez-tx"><b>${tit}</b> <span>${det}</span></div>${bar}${bt}${como}`, calma };
   }
   // Esqueleto comum das frentes com conferência: o mesmo cabeçalho, as mesmas abas e a mesma faixa.
@@ -533,8 +495,8 @@
     const kick = `Frente ${f1 ? '1 · ' + ROT_NOME(rotinaAberta()) : '2'} · ${compBR(s.competencia)}`;
     return `<section class="conf" id="cab-${fr}" aria-label="Andamento da conferência">
       <div class="conf-topo"><div><div class="kicker">${esc(kick)}</div><h1>${esc(titulo)}</h1>${texto ? `<p>${texto}</p>` : ''}</div><div class="conf-dir">${s.res ? pillFluxo(s) : pill('mute', 'Aguardando arquivos')}${botaoNova(fr)}</div></div>
-      <ol class="passos4" id="passos-${fr}">${passos4(fr)}</ol>
-      <div class="vez-faixa ${v.calma ? 'calma' : ''}" id="vez-${fr}">${v.html}</div></section>` +
+      <div class="conf-meio"><ol class="passos4" id="passos-${fr}">${passos4(fr)}</ol>
+      <div class="vez-faixa ${v.calma ? 'calma' : ''}" id="vez-${fr}">${v.html}</div></div></section>` +
       (s.res ? `<nav class="etapas abas" role="tablist" aria-label="Assuntos da conferência" id="abas-${fr}">${abasInner(fr)}</nav>` : '');
   }
   // Atualiza os passos, a faixa, as abas e os contadores sem redesenhar a página (mantém rolagem e foco).
@@ -557,39 +519,25 @@
   }
   // Sem conferência processada, a frente mostra só o envio dos arquivos, com o passo a passo recolhido.
   function vGuia() {
-    const voce = R.ativo ? `<p class="small muted" style="margin-top:6px">Você entrou como <b>${esc(NOME_PAPEL[papel()] || '')}</b>.</p>` : '';
-    const etapa = (n, t, quem, itens) => `<li class="g-etapa"><span class="g-n">${n}</span><div><h3>${t}</h3><p class="small muted">${quem}</p><ul>${itens.map((x) => `<li>${x}</li>`).join('')}</ul></div></li>`;
-    return cabecalho('Ajuda', 'Como funciona o portal', 'Quem executa sobe e confere, quem aprova dá o aval item a item, e só depois da aprovação sai o resultado final.') + voce +
-      `<div class="card"><div class="card-head"><h2>As quatro etapas</h2></div><ol class="g-etapas">
-        ${etapa(1, 'Envio dos arquivos', 'Executora', ['Frente 1 (Conferência da Integração): rotina Faturamento no 1º dia útil e Baixas no 4º dia útil. Relatório de Integração do Protheus, Movimentação Contábil do Lyceum e Razão do Protheus.', 'Frente 2 (Resumo de Tópicos): mensal. Razão do Protheus (contas de resultado) e Base de Alunos do BI, que pode ser a exportação direta do BI, sem tratar. O portal usa os ativos (ATIVOS_HOJE), o tipo de aluno e a unidade (Medicina na unidade MED, os demais cursos na EXMED/ODON). A lista de alunos do Lyceum é opcional.', 'Os arquivos são lidos no computador de quem sobe e não vão para o servidor. Só o resultado da conferência fica guardado no portal.'])}
-        ${etapa(2, 'Conferência', 'Executora', ['O portal cruza as bases e organiza o resultado em cinco abas: Visão geral, a área de trabalho (Pendências na Frente 1, Check e exceções na Frente 2), Regras aplicadas, Aprovação e Relatórios.', 'No topo, os quatro passos e a faixa de quem é a vez mostram quanto falta e têm o botão do próximo passo.', 'Na Frente 1, a executora registra uma decisão para cada pendência: Reprocessar, Justificar, Criar regra ou Abrir chamado. Dá para marcar várias e decidir em lote, e clicar na linha abre o painel da operação. Tudo é salvo sozinho.', 'Pela faixa do topo ou na aba "Aprovação", ela escolhe a aprovadora e clica em "Enviar para aprovação". Dá para enviar sem todas as decisões: o portal avisa quantas faltam.'])}
-        ${etapa(3, 'Aprovação', 'Aprovadora (Raquel)', ['A conferência aparece na fila de trabalho dela, com o painel "Aval da aprovadora" na aba "Aprovação" da frente.', 'Ela avalia cada item: De acordo ou Não de acordo, com observação. Atalhos: A, N e as setas.', 'Para aprovar, todos os itens precisam estar de acordo e ela marca a confirmação de que revisou. Se algo estiver errado, ela devolve: a conferência volta para a executora com os itens e as observações.'])}
-        ${etapa(4, 'Resultado final', 'Todas as pessoas', ['Depois da aprovação, a aba "Relatórios" libera o relatório final em HTML (com o carimbo da aprovação, o trâmite e o aval item a item) e o Excel.', 'O relatório fica no "Histórico de aprovações" e pode ser reaberto por qualquer pessoa do portal.'])}
+    const etapa = (n, t, itens) => `<li class="g-etapa"><span class="g-n">${n}</span><div><h3>${t}</h3><ul>${itens.map((x) => `<li>${x}</li>`).join('')}</ul></div></li>`;
+    return cabecalho('Ajuda', 'Como funciona o portal', 'Quem executa sobe os arquivos, confere e conclui. O relatório final sai na hora, sem aprovação de outra pessoa.') +
+      `<div class="card"><div class="card-head"><h2>As três etapas</h2></div><ol class="g-etapas">
+        ${etapa(1, 'Arquivos', ['Frente 1 (Conferência da Integração): Faturamento no 1º dia útil e Baixas no 4º dia útil. Relatório de Integração do Protheus, Movimentação Contábil do Lyceum e Razão do Protheus.', 'Frente 2 (Resumo de Tópicos): mensal. Razão do Protheus (contas de resultado) e Base de Alunos do BI, que pode ser a exportação direta do BI, sem tratar. O portal usa os ativos (ATIVOS_HOJE), o tipo de aluno e a unidade (Medicina na unidade MED, os demais cursos na EXMED/ODON). A lista de alunos do Lyceum é opcional.', 'Os arquivos são lidos no computador de quem sobe e não vão para o servidor. Só o resultado fica guardado no portal.'])}
+        ${etapa(2, 'Conferência', ['Na Frente 1, registre uma decisão para cada pendência: Reprocessar, Justificar, Criar regra ou Abrir chamado. Dá para marcar várias e decidir em lote, e o clique na linha abre o painel da operação.', 'Na Frente 2, confira o check e as exceções. Taxa de matrícula / vestibular e o que zera por RA já ficam separados do que precisa de análise. O clique num valor do resumo abre as contas que formam ele.', 'Precisa de alguém? Marque "Preciso de ajuda" e converse no próprio item.'])}
+        ${etapa(3, 'Relatório final', ['Clique em "Concluir conferência". Dá para concluir com pendências sem decisão: o portal avisa quantas faltam antes.', 'Depois de concluir, as decisões ficam travadas e saem o relatório em HTML e o Excel. Tudo fica no Histórico, com quem concluiu e quando.'])}
       </ol></div>
-      <div class="card"><div class="card-head"><h2>As cinco abas de cada frente</h2></div><div class="g-abas">
-        <div><b>Visão geral</b><span>Indicadores e o resumo do mês. Na Frente 1, a matriz unidade x dia.</span></div>
-        <div><b>Pendências ou Check</b><span>A área de trabalho: decisões (uma a uma ou em lote) e o painel da operação ao lado.</span></div>
+      <div class="card"><div class="card-head"><h2>As quatro abas de cada frente</h2></div><div class="g-abas">
+        <div><b>Visão geral</b><span>Indicadores, gráficos e o resumo do mês.</span></div>
+        <div><b>Pendências ou Check</b><span>A área de trabalho.</span></div>
         <div><b>Regras aplicadas</b><span>O que o portal resolveu sozinho e o que ficou sem regra.</span></div>
-        <div><b>Aprovação</b><span>Envio, aval item a item, decisão final e o trâmite em linha do tempo.</span></div>
-        <div><b>Relatórios</b><span>Relatório final e Excel, liberados depois da aprovação, e os arquivos de entrada.</span></div>
-      </div><p class="small muted" style="margin-top:12px">No topo de cada conferência ficam os quatro passos (Arquivos, Conferência, Aprovação e Relatório final, cada um leva à sua aba) e a faixa de quem é a vez, com quanto falta e um botão laranja para o próximo passo.</p></div>
-      <div class="grid f" style="margin-bottom:16px">
-        <div class="card" style="margin:0"><div class="card-head"><h2>Executora</h2></div><ul class="g-lista"><li>Sobe os relatórios e processa</li><li>Registra as decisões das pendências</li><li>Envia e reenvia para aprovação</li><li>Ajusta as regras e os parâmetros</li><li>Baixa o resultado final</li></ul></div>
-        <div class="card" style="margin:0"><div class="card-head"><h2>Aprovadora</h2></div><ul class="g-lista"><li>Dá o aval em cada item</li><li>Aprova ou devolve para ajuste</li><li>Consulta regras e histórico</li><li>Baixa o resultado final</li></ul></div>
-        <div class="card" style="margin:0"><div class="card-head"><h2>Administradora</h2></div><ul class="g-lista"><li>Faz tudo o que as outras fazem</li><li>Cadastra as pessoas e define o perfil</li><li>Gera nova senha temporária</li><li>Desativa quem sai do processo</li></ul></div>
-      </div>
-      <div class="card"><div class="card-head"><h2>Regras que o portal garante</h2></div><ul class="g-lista">
-        <li>A mesma pessoa pode executar e aprovar. Se a administradora ligar "aprovação por outra pessoa" em Usuários, quem envia não aprova a própria conferência.</li>
-        <li>Enquanto a frente está com a aprovadora, ninguém reprocessa nem muda as decisões.</li>
-        <li>Aprovação só com todos os itens de acordo e com a confirmação marcada. Devolução precisa de item em desacordo ou de um parecer.</li>
-        <li>O relatório final só é liberado depois da aprovação e não pode ser trocado depois.</li>
-        <li>Toda aprovação e devolução fica registrada no histórico, com quem fez e quando.</li>
-      </ul></div>
+        <div><b>Relatório final</b><span>Concluir, baixar o relatório e o Excel, o trâmite e os arquivos de entrada.</span></div>
+      </div></div>
+      <div class="card"><div class="card-head"><h2>Perfis</h2></div><ul class="g-lista"><li><b>Executa:</b> sobe, confere, conclui, ajusta regras e baixa os resultados.</li><li><b>Só consulta:</b> vê tudo, comenta nos itens e baixa os resultados.</li><li><b>Administradora:</b> faz tudo e cadastra as pessoas.</li></ul></div>
       <div class="card"><div class="card-head"><h2>Dúvidas comuns</h2></div><dl class="g-faq">
         <dt>Esqueci a senha ou fui bloqueada.</dt><dd>Depois de 5 senhas erradas o acesso fica bloqueado por 15 minutos. A administradora pode gerar uma nova senha temporária na tela "Usuários".</dd>
-        <dt>A tela não mostra o que a outra pessoa acabou de fazer.</dt><dd>Clique em "Atualizar" na fila de trabalho ou troque de página no menu: o portal busca a situação mais recente.</dd>
-        <dt>Preciso corrigir algo depois de aprovado.</dt><dd>Suba os relatórios de novo e processe: começa uma conferência nova, que passa pelo mesmo fluxo. A aprovada continua no histórico.</dd>
-        <dt>Aparece "Salvando..." no topo.</dt><dd>As decisões e o aval são salvos sozinhos em poucos segundos. Espere aparecer "Salvo às..." antes de fechar a página.</dd>
+        <dt>A tela não mostra o que a outra pessoa acabou de fazer.</dt><dd>Clique em "Atualizar" no Painel ou troque de página no menu: o portal busca a situação mais recente.</dd>
+        <dt>Preciso corrigir algo depois de concluir.</dt><dd>Suba os relatórios de novo e processe: começa uma conferência nova. A concluída continua no histórico.</dd>
+        <dt>Aparece "Salvando..." no topo.</dt><dd>As decisões são salvas sozinhas em poucos segundos. Espere aparecer "Salvo às..." antes de fechar a página.</dd>
       </dl></div>`;
   }
 
@@ -627,20 +575,16 @@
 
     // Visão geral: indicadores, alerta, matriz unidade x dia e o informativo sem origem no Lyceum.
     if (aba === 'visao') {
-      html += `<div class="card" id="sec-visao"><div class="card-head"><h2>${esc('Conferência · ' + (r.rotina === 'Baixa' ? 'Baixas' : 'Faturamento') + ' · ' + compBR(s.competencia))}</h2></div>
-      <div class="grid k" style="margin-bottom:18px">
-        ${kpi('Operações no escopo (Lyceum)', int(k.total), brl(k.valorTotal))}
-        ${kpi('Contabilizadas', int(k.contabilizado), pct(k.contabilizado, k.total) + ' do total', 'ok')}
-        ${kpi('Justificadas por regra', int(k.justificado), brl(k.valor_justificado))}
-        ${kpi('Pendentes', int(k.pendentes), brl(k.valorPendente), k.pendentes ? 'bad' : 'ok')}
-        ${kpi('Integradas sem origem no Lyceum', int(k.semOrigem), 'informativo', k.semOrigem ? 'warn' : '')}
+      html += `<div class="tiles" id="sec-visao">
+        ${tile('Pendentes', int(k.pendentes), brl(k.valorPendente), 'pend', 't1', k.pendentes ? 'data-action="aba" data-fr="f1" data-v="pend"' : '')}
+        ${tile('Operações no escopo (Lyceum)', int(k.total), brl(k.valorTotal), 'soma', 't2')}
+        ${tile('Contabilizadas', int(k.contabilizado), pct(k.contabilizado, k.total) + ' do total', 'ok', 't3')}
+        ${tile('Justificadas por regra', int(k.justificado), brl(k.valor_justificado), 'regra', 't4', 'data-action="aba" data-fr="f1" data-v="regras"')}
       </div>
-      ${k.pendentes ? `<div class="alert bad"><div><b>${int(k.pendentes)} operação(ões) pendente(s) em ${r.reprocessar.length} combinação(ões) de unidade e dia.</b>${int(k.nao_integrado)} não integraram · ${int(k.nao_contabilizado)} integraram mas não estão no razão · ${int(k.erro)} com erro na integração.</div><button type="button" class="btn sm" data-action="aba" data-fr="f1" data-v="pend" style="margin-left:auto">Ver pendências</button></div>`
-        : `<div class="alert ok"><div><b>Tudo conferido.</b>Todas as operações do escopo estão contabilizadas no razão ou justificadas por regra.</div></div>`}
-      ${k.pendentes ? `<div class="g2">${graficosF1(r)}</div>` : ''}
-      <h3 style="margin:18px 0 10px">Unidade x dia <span class="small muted" style="font-weight:400">· clique numa célula vermelha para ver essas pendências</span></h3>
-      ${matriz(r)}
-      </div>`;
+      ${k.pendentes ? '' : '<div class="alert ok"><div><b>Tudo conferido.</b>Todas as operações do escopo estão contabilizadas no razão ou justificadas por regra.</div></div>'}
+      ${k.pendentes ? `<div class="dash"><section class="card d8"><div class="card-head"><h2>Pendências por dia</h2><span class="small muted">clique para abrir a lista</span></div>${colunasDia()}</section>
+        <section class="card d4"><div class="card-head"><h2>Decisões</h2></div>${roscaDecisoes()}</section>${graficosF1(r)}</div>` : ''}
+      <div class="card"><div class="card-head"><h2>Unidade x dia</h2><span class="small muted">clique numa célula vermelha para ver essas pendências</span></div>${matriz(r)}</div>`;
       if (r.semOrigem.length) {
         html += `<div class="card"><div class="box aberto"><div class="box-t">Integrado no Protheus sem origem na movimentação do Lyceum (${int(r.semOrigem.length)}) · informativo</div>
         <div class="tbl-wrap tbl-scroll"><table><thead><tr><th>Filial</th><th>Dia</th><th>ID operação</th><th>Tipo</th><th class="num">Valor</th><th>Histórico</th></tr></thead><tbody>${r.semOrigem.slice(0, 300).map((x) => `<tr><td>${esc(x.filial)}</td><td>${esc(dataBR(x.dia))}</td><td class="mono">${esc(x.idOp)}</td><td>${esc(x.tipoOp)} · ${esc(x.descTipoOp)}</td><td class="num">${brl(x.valor)}</td><td class="small">${esc(x.historico)}</td></tr>`).join('')}</tbody></table></div></div></div>`;
@@ -664,21 +608,17 @@
       return html;
     }
 
-    const fl = cardFluxo('f1', s, [['f1-export', 'Conferência completa (Excel)']]);
-    if (aba === 'aprov') return html + blocoAprovacao('f1') + fl.aprov + tramiteLinha('f1');
-    // Relatórios: relatório final, Excel, lista de reprocessamento e, embaixo, os arquivos de entrada.
-    return html + fl.fim + cardReprocessar(r, s) + cardUpload('Arquivos de entrada', s, upInner, resumoArq);
+    // Relatório final: concluir ou baixar, a lista de reprocessamento, o trâmite e os arquivos de entrada.
+    return html + `<div class="dash"><div class="d8">${cardFinal('f1', [['f1-export', 'Conferência completa (Excel)']])}${cardReprocessar(r)}</div><div class="d4">${tramiteLinha('f1')}</div></div>` + cardUpload('Arquivos de entrada', s, upInner, resumoArq);
   }
 
   // A Frente 1 guarda uma conferência por vez. Pedir a outra rotina no menu nunca descarta a aberta.
   function avisoRotina() {
     const s = state.f1, quer = s.pedido;
     if (!quer || !s.res || rotinaAberta() === quer) return '';
-    const st = s.fluxo.status, cur = ROT_NOME(rotinaAberta()), q = ROT_NOME(quer), sit = STATUS_FLUXO[st][1].toLowerCase();
-    const msg = st === 'aprovado' ? `Ela já está aprovada e guardada no histórico. Você pode começar a de ${q}.`
-      : st === 'em_aprovacao' ? `Ela está com a aprovadora. Espere a aprovação ou a devolução para começar a de ${q}.`
-      : `Para não perder o trabalho em aberto, termine e envie a de ${cur} antes de começar a de ${q}.`;
-    return `<div class="alert info" id="aviso-rotina"><div><b>A Frente 1 guarda uma conferência por vez, e a aberta é a de ${esc(cur)} (${esc(sit)}).</b>${esc(msg)}</div><div class="btns" style="margin-left:auto">${st === 'aprovado' && podeExecutar() ? `<button type="button" class="btn sm" data-action="f1-comecar" data-v="${esc(quer)}">Começar ${esc(q)}</button>` : ''}<a class="btn ghost sm" href="#frente1/${rotinaAberta() === 'Baixa' ? 'bx' : 'fat'}">Continuar na de ${esc(cur)}</a></div></div>`;
+    const fim = !aberta(s), cur = ROT_NOME(rotinaAberta()), q = ROT_NOME(quer), sit = fim ? 'concluída' : 'em conferência';
+    const msg = fim ? `Ela está guardada no histórico. Você pode começar a de ${q}.` : `Para não perder o trabalho em aberto, conclua a de ${cur} antes de começar a de ${q}.`;
+    return `<div class="alert info" id="aviso-rotina"><div><b>A Frente 1 guarda uma conferência por vez, e a aberta é a de ${esc(cur)} (${esc(sit)}).</b>${esc(msg)}</div><div class="btns" style="margin-left:auto">${fim && podeExecutar() ? `<button type="button" class="btn sm" data-action="f1-comecar" data-v="${esc(quer)}">Começar ${esc(q)}</button>` : ''}<a class="btn ghost sm" href="#frente1/${rotinaAberta() === 'Baixa' ? 'bx' : 'fat'}">Continuar na de ${esc(cur)}</a></div></div>`;
   }
   // Visão geral da Frente 1: onde estão as pendências (clique abre a lista filtrada).
   function graficosF1(r) {
@@ -689,10 +629,10 @@
       + barras(`Pendências por unidade${porUn.size > 8 ? ' <span class="small muted">· as 8 com mais</span>' : ''}`, un.map(([f, n]) => [nomeFilial(f), n, `data-action="f1-ir-pend" data-filial="${esc(f)}"`, 'info']));
   }
 
-  function cardReprocessar(r, s) {
-    const ok = s.fluxo.status === 'aprovado';
+  function cardReprocessar(r) {
+    const ok = r.reprocessar.length > 0;
     return `<div class="card" id="sec-reproc"><div class="card-head"><h2>Lista de reprocessamento</h2><button class="btn ghost sm" data-action="f1-export-rep" ${ok ? '' : 'disabled'}>Baixar lista (Excel)</button></div>
-      <p class="small muted" style="margin-bottom:10px">Só os dias e as unidades com pendência, nunca o período inteiro.${ok ? '' : ' O Excel é liberado depois da aprovação.'}</p>
+      <p class="small muted" style="margin-bottom:10px">Só os dias e as unidades com pendência, nunca o período inteiro. Pode baixar a qualquer momento.</p>
       ${r.reprocessar.length ? `<div class="tbl-wrap tbl-scroll"><table><thead><tr><th>Unidade</th><th>Dia</th><th class="num">Pendências</th><th class="num">Valor</th><th>Motivos</th></tr></thead><tbody>${r.reprocessar.map((x) => `<tr><td>${esc(nomeFilial(x.filial))}</td><td>${esc(dataBR(x.dia))}</td><td class="num">${int(x.qtd)}</td><td class="num">${brl(x.valor)}</td><td class="small">${esc(x.motivos)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Nada a reprocessar: nenhuma pendência nesta conferência.</div>'}</div>`;
   }
 
@@ -806,14 +746,14 @@
     const s = state.f1, S = FAT.conferencia.STATUS, p = s.op && r.pendencias.find((x) => x.idOp === s.op);
     if (!p) return '';
     const it = itensAval('f1').find((i) => i.key === 'p:' + p.idOp);
-    const campos = it ? it.campos.filter(([k]) => !/da executora$|^Decidido por$/.test(k)) : [];
+    const campos = it ? it.campos.filter(([k]) => !/^(Decisão|Observação|Decidido por)$/.test(k)) : [];
     const d = s.decisoes[p.idOp] || {}, ok = podeDecidir(s), a = s.aval['p:' + p.idOp];
     const l = listaPend(r), i = l.findIndex((x) => x.idOp === p.idOp), ant = vizinhoOp(-1), prox = vizinhoOp(1);
     const corpo = dl(campos) + `<div class="dw-form">
         <label class="fld">Decisão<select data-dec="${esc(p.idOp)}" ${ok ? '' : 'disabled'}><option value="">Sem decisão</option>${DECISOES.map((o) => `<option ${d.decisao === o ? 'selected' : ''}>${o}</option>`).join('')}</select></label>
         <label class="fld">Observação<textarea data-obs="${esc(p.idOp)}" ${ok ? '' : 'disabled'} rows="3" placeholder="Opcional">${esc(d.obs || '')}</textarea></label>
         <p class="small dec-por" data-decpor="${esc('f1|' + p.idOp)}">${decPorTxt(d)}</p>
-        <p class="small muted">${ok ? 'Salvo sozinho, igual à tabela.' : 'As decisões ficam travadas enquanto a conferência está com a aprovadora ou depois da aprovação.'}</p></div>` +
+        <p class="small muted">${ok ? 'Salvo sozinho, igual à tabela.' : 'As decisões ficam travadas depois que a conferência é concluída, e no perfil de consulta.'}</p></div>` +
       (a && a.ok ? `<div class="alert ${a.ok === 'sim' ? 'ok' : 'bad'}" style="margin-top:12px"><div><b>Aval da aprovadora: ${a.ok === 'sim' ? 'de acordo' : 'não de acordo'}</b>${esc(a.obs || '')}</div></div>` : '') +
       conversaHTML('f1', p.idOp);
     const rodape = `<button type="button" class="btn ghost sm" data-action="f1-op-nav" data-d="-1" ${ant ? '' : 'disabled'}>Anterior</button><button type="button" class="btn ghost sm" data-action="f1-op-nav" data-d="1" ${prox ? '' : 'disabled'}>Próximo</button>
@@ -822,8 +762,8 @@
     return painel('op-f1', `${p.tipoOp} · ${p.nomeTipoOp}`, `Operação ${esc(p.idOp)} · ${esc(S[p.status])} · ${esc(brl(p.valor))}`, corpo, rodape, 'f1-op-fechar');
   }
 
-  // ---------- aval da aprovadora, item a item ----------
-  // Itens que a aprovadora avalia: pendências e justificadas (Frente 1), unidades do resumo (Frente 2).
+  // ---------- itens da conferência ----------
+  // As chaves servem para a conversa e para o aval das conferências antigas: pendências e justificadas (Frente 1), unidades do resumo (Frente 2).
   function itensAval(fr) {
     const s = state[fr];
     if (!s.res) return [];
@@ -833,7 +773,7 @@
       return [
         ...s.res.pendencias.map((x) => { const d = s.decisoes[x.idOp] || {}; return { key: 'p:' + x.idOp, grupo: 'Pendências', label: `Pendência ${x.idOp} · tipo ${x.tipoOp} · ${x.filial} ${dataBR(x.dia)}`,
           titulo: `${x.tipoOp} · ${x.nomeTipoOp}`, sub: `${S[x.status]} · ${x.filial} · ${dataBR(x.dia)} · ${brl(x.valor)}`,
-          campos: [['Situação', S[x.status]], ['Unidade', nomeFilial(x.filial)], ['Dia', dataBR(x.dia)], ['ID operação', x.idOp], ['Tipo de operação', x.tipoOp + ' · ' + x.nomeTipoOp], ['Valor', brl(x.valor)], ['Cobrança', x.cobranca], ['PRINCIP_COD_LANC', x.principCodLanc], ...(x.msgErro ? [['Erro na integração', x.msgErro, 1]] : []), ['Decisão da executora', d.decisao || 'Sem decisão registrada', d.decisao ? 0 : 1], ...(d.decisao && d.por ? [['Decidido por', `${d.por} em ${d.em || ''}`]] : []), ['Observação da executora', d.obs || '-']] }; }),
+          campos: [['Situação', S[x.status]], ['Unidade', nomeFilial(x.filial)], ['Dia', dataBR(x.dia)], ['ID operação', x.idOp], ['Tipo de operação', x.tipoOp + ' · ' + x.nomeTipoOp], ['Valor', brl(x.valor)], ['Cobrança', x.cobranca], ['PRINCIP_COD_LANC', x.principCodLanc], ...(x.msgErro ? [['Erro na integração', x.msgErro, 1]] : []), ['Decisão', d.decisao || 'Sem decisão registrada', d.decisao ? 0 : 1], ...(d.decisao && d.por ? [['Decidido por', `${d.por} em ${d.em || ''}`]] : []), ['Observação', d.obs || '-']] }; }),
         ...just.map((g) => ({ key: 'j:' + g.tipoOp, grupo: 'Justificadas por regra', label: `Justificadas tipo ${g.tipoOp} · ${g.nome} (${g.qtd})`,
           titulo: `${g.tipoOp} · ${g.nome}`, sub: `${int(g.qtd)} operações · ${brl(g.valor)}`,
           campos: [['Tipo de operação', g.tipoOp + ' · ' + g.nome], ['Operações', int(g.qtd)], ['Valor', brl(g.valor)], ['Regra aplicada', g.analise || '-'], ['Ação', g.acao || '-']] })),
@@ -863,13 +803,8 @@
       ${re.length ? `<h3 style="margin-bottom:8px">Semestre sem aluno → próximo semestre com aluno (${int(re.length)})</h3><div class="tbl-wrap" style="margin-bottom:14px"><table><thead><tr><th>Unidade</th><th>Tipo</th><th>De</th><th>Para</th><th class="num">Faturamento movido</th><th class="num">Total movido</th></tr></thead><tbody>${re.map((x) => `<tr><td>${esc(x.unidade)}</td><td>${esc(x.tipo)}</td><td>${esc(x.de)}º</td><td>${esc(x.para)}º</td><td class="num">${n2(x.faturamento)}</td><td class="num">${n2(x.valor)}</td></tr>`).join('')}</tbody></table></div>` : ''}
       ${aj.length ? `<h3 style="margin-bottom:8px">Ajustes manuais (${int(aj.length)})</h3><div class="tbl-wrap tbl-scroll"><table><thead><tr><th>Unidade</th><th>RA</th><th>Tópico</th><th>De</th><th>Para</th><th class="num">Valor</th><th>Motivo</th></tr></thead><tbody>${aj.map((x) => `<tr><td>${esc(x.unidade)}</td><td class="mono">${esc(x.ra)}</td><td class="small">${esc(x.topico)}</td><td>${esc(x.deTipo)} ${esc(x.deSerie)}º</td><td>${esc(x.paraTipo)} ${esc(x.paraSerie)}º</td><td class="num">${n2(x.movimento)}</td><td class="small">${esc(x.motivo)}</td></tr>`).join('')}</tbody></table></div>` : ''}</div>`;
   }
-  function contagemAval(fr) {
-    const s = state[fr], itens = itensAval(fr);
-    const c = { total: itens.length, sim: 0, nao: 0, sem: 0, desacordos: [] };
-    itens.forEach((i) => { const a = s.aval[i.key] || {}; if (a.ok === 'sim') c.sim++; else if (a.ok === 'nao') { c.nao++; c.desacordos.push({ ...i, obs: a.obs || '' }); } else c.sem++; });
-    return c;
-  }
-  const mostraAval = (s) => s.fluxo.status === 'devolvido' || s.fluxo.status === 'aprovado';
+  // Aval item a item: só aparece nas conferências antigas, de quando havia aprovação (antes da versão 2.2).
+  const mostraAval = (s) => !aberta(s) && Object.values(s.aval || {}).some((a) => a && a.ok);
   const avalHead = (s) => (mostraAval(s) ? '<th class="aval-h">Aval da aprovadora</th><th class="aval-h">Obs. da aprovadora</th>' : '');
   function avalCells(fr, key) {
     const s = state[fr];
@@ -877,146 +812,30 @@
     const a = s.aval[key] || {};
     return `<td class="aval">${a.ok === 'sim' ? pill('ok', 'De acordo') : a.ok === 'nao' ? pill('bad', 'Não de acordo') : '<span class="muted small">-</span>'}</td><td class="aval small">${esc(a.obs || '')}</td>`;
   }
-  const classeAval = (fr, key) => { const a = state[fr].aval[key]; return a && a.ok ? 'aval-' + a.ok : ''; };
-  function resumoAvalHTML(fr) {
-    const c = contagemAval(fr);
-    if (!c.total) return '<p class="small muted">Nenhum item para avaliar nesta conferência.</p>';
-    return `<div class="aval-resumo"><span>${pill('ok', int(c.sim) + ' de acordo')}</span><span>${pill('bad', int(c.nao) + ' não de acordo')}</span><span>${pill('info', int(c.sem) + ' sem aval')}</span><span class="small muted">de ${int(c.total)} itens</span></div>` +
-      (c.desacordos.length ? `<ul class="small" style="margin:8px 0 0;padding-left:18px">${c.desacordos.slice(0, 15).map((d) => `<li>${esc(d.label)}${d.obs ? ' · ' + esc(d.obs) : ''}</li>`).join('')}${c.desacordos.length > 15 ? `<li>e mais ${c.desacordos.length - 15}</li>` : ''}</ul>` : '');
-  }
-  // Itens no filtro atual. O item selecionado fica visível até a aprovadora sair dele.
-  function avalVisiveis(fr) {
-    const s = state[fr], f = s.avalFiltro, b = (s.avalBusca || '').toLowerCase();
-    return itensAval(fr).filter((i) => { const ok = (s.aval[i.key] || {}).ok; return (f === 'todos' || (f === 'sem' && !ok) || f === ok || i.key === s.sel) && (!b || (i.titulo + ' ' + i.sub + ' ' + i.label).toLowerCase().includes(b)); });
-  }
-  const LIM_AV = 600;
-  function avalWsInner(fr) {
-    const s = state[fr], itens = itensAval(fr), c = contagemAval(fr);
-    if (!itens.length) return '<div class="av-empty">Nenhum item para avaliar nesta conferência. Pode seguir para a decisão final.</div>';
-    let vis = avalVisiveis(fr);
-    if (!vis.some((i) => i.key === s.sel)) { s.sel = (vis[0] || {}).key || ''; vis = avalVisiveis(fr); }
-    const sel = itens.find((i) => i.key === s.sel);
-    const fil = [['todos', 'Todos', c.total], ['sem', 'Sem aval', c.sem], ['nao', 'Não de acordo', c.nao], ['sim', 'De acordo', c.sim]];
-    const semVis = vis.filter((i) => !(s.aval[i.key] || {}).ok).length;
-    let grp = '', lista = '';
-    vis.slice(0, LIM_AV).forEach((i) => {
-      if (i.grupo !== grp) { grp = i.grupo; lista += `<li class="av-grp">${esc(grp)}</li>`; }
-      const ok = (s.aval[i.key] || {}).ok || 'sem';
-      lista += `<li class="av-item st-${ok} ${i.key === s.sel ? 'on' : ''}" data-action="aval-sel" data-fr="${fr}" data-key="${esc(i.key)}" role="option" aria-selected="${i.key === s.sel}"><span class="mk"></span><span class="tx"><b>${esc(i.titulo)}<span class="cv-marcas" data-cvmark="${esc(fr + '|' + chaveConv(fr, i.key))}">${marcasConv(itemDec(fr, chaveConv(fr, i.key)))}</span></b><small>${esc(i.sub)}</small></span><span class="st" title="${ok === 'sim' ? 'De acordo' : ok === 'nao' ? 'Não de acordo' : 'Sem aval'}">${ok === 'sim' ? '✓' : ok === 'nao' ? '✕' : ''}</span></li>`;
-    });
-    if (vis.length > LIM_AV) lista += `<li class="av-empty small">Mostrando ${LIM_AV} de ${int(vis.length)}. Use a busca para achar os demais.</li>`;
-    if (!vis.length) lista = '<li class="av-empty">Nenhum item neste filtro.</li>';
-    const a = sel ? s.aval[sel.key] || {} : {};
-    const pos = sel ? vis.findIndex((i) => i.key === sel.key) : -1;
-    const painel = !sel ? '<div class="av-empty">Selecione um item na lista.</div>' : `
-      <div><div class="av-pos">${esc(sel.grupo)} · item ${pos + 1} de ${int(vis.length)}${s.avalFiltro !== 'todos' || s.avalBusca ? ' no filtro' : ''}</div><h3>${esc(sel.titulo)}</h3></div>
-      <dl class="av-dl">${sel.campos.map(([k, v, hl]) => `<div class="${hl ? 'hl' : ''}"><dt>${esc(k)}</dt><dd>${esc(v == null || v === '' ? '-' : v)}</dd></div>`).join('')}</dl>
-      <div class="av-choice" role="group" aria-label="Seu aval">
-        <button type="button" class="av-btn sim ${a.ok === 'sim' ? 'on' : ''}" data-action="aval-set" data-fr="${fr}" data-v="sim" aria-pressed="${a.ok === 'sim'}"><kbd>A</kbd> De acordo</button>
-        <button type="button" class="av-btn nao ${a.ok === 'nao' ? 'on' : ''}" data-action="aval-set" data-fr="${fr}" data-v="nao" aria-pressed="${a.ok === 'nao'}"><kbd>N</kbd> Não de acordo</button>
-      </div>
-      <label class="fld">Observação da aprovadora<textarea data-avalobs="${fr}|${esc(sel.key)}" rows="2" placeholder="${a.ok === 'nao' ? 'Diga o que precisa ser ajustado' : 'Opcional'}">${esc(a.obs || '')}</textarea></label>
-      <div class="av-nav"><button type="button" class="btn ghost sm" data-action="aval-nav" data-fr="${fr}" data-d="-1" ${pos <= 0 ? 'disabled' : ''}>Anterior</button><button type="button" class="btn ghost sm" data-action="aval-nav" data-fr="${fr}" data-d="1" ${pos >= vis.length - 1 ? 'disabled' : ''}>Próximo</button><span class="hint"><kbd>A</kbd> de acordo · <kbd>N</kbd> não de acordo · <kbd>↑</kbd> <kbd>↓</kbd> navegar · <kbd>Esc</kbd> sai da observação</span></div>
-      ${conversaHTML(fr, chaveConv(fr, sel.key))}`;
-    return `<div class="av-head"><div><h2>Aval da aprovadora</h2><p>Confira item a item. Para aprovar, todos precisam estar de acordo. Item em desacordo volta para ajuste com a sua observação.</p></div>
-        <div class="av-prog"><div class="bar"><i style="width:${(c.sim / c.total) * 100}%"></i><i class="n" style="width:${(c.nao / c.total) * 100}%"></i></div><span>${int(c.sim + c.nao)} de ${int(c.total)} avaliados · ${int(c.sim)} de acordo · ${int(c.nao)} não de acordo</span></div></div>
-      <div class="av-tools"><div class="chips" role="group" aria-label="Filtrar itens">${fil.map(([v, t, n]) => `<button type="button" class="chip ${s.avalFiltro === v ? 'on' : ''}" data-action="aval-filtro" data-fr="${fr}" data-v="${v}">${t} · ${int(n)}</button>`).join('')}</div>
-        <input type="search" data-avalbusca="${fr}" value="${esc(s.avalBusca)}" placeholder="Buscar ID, tipo, unidade..." aria-label="Buscar item">
-        ${semVis ? `<button type="button" class="btn ghost sm" data-action="aval-todos" data-fr="${fr}">De acordo nos ${int(semVis)} sem aval${s.avalFiltro !== 'todos' || s.avalBusca ? ' do filtro' : ''}</button>` : ''}</div>
-      <div class="av-body"><ul class="av-list" role="listbox" aria-label="Itens para avaliar">${lista}</ul><div class="av-panel">${painel}</div></div>`;
-  }
-  const avalWs = (fr) => `<section class="avalws" id="avalws-${fr}" aria-label="Aval da aprovadora">${avalWsInner(fr)}</section>`;
-
-  // Atualiza só o painel de aval, sem redesenhar a página (mantém rolagem e foco).
-  function atualizaAval(fr, focarObs) {
-    const el = document.getElementById('avalws-' + fr);
-    if (!el) { render(); return; }
-    const l1 = el.querySelector('.av-list'), top = l1 ? l1.scrollTop : 0;
-    const ae = document.activeElement, caret = ae && ae.dataset && ae.dataset.avalbusca != null ? ae.selectionStart : null;
-    el.innerHTML = avalWsInner(fr);
-    const l2 = el.querySelector('.av-list');
-    if (l2) {
-      l2.scrollTop = top;
-      const on = l2.querySelector('.av-item.on');
-      if (on) { const a = on.offsetTop - 30, b = on.offsetTop + on.offsetHeight; if (a < l2.scrollTop) l2.scrollTop = a; else if (b > l2.scrollTop + l2.clientHeight) l2.scrollTop = b - l2.clientHeight + 4; }
-    }
-    if (caret != null) { const b = el.querySelector('[data-avalbusca]'); if (b) { b.focus(); b.setSelectionRange(caret, caret); } }
-    else if (focarObs) { const t = el.querySelector('textarea[data-avalobs]'); if (t) t.focus(); }
-    const f = document.getElementById('decisao-falta-' + fr); if (f) f.innerHTML = faltaTxt(fr);
-    atualizaAndamento(fr);
-  }
-  function marcarAval(fr, v) {
-    const s = state[fr]; if (!s.sel) return;
-    const vis = avalVisiveis(fr), idx = vis.findIndex((i) => i.key === s.sel);
-    const a = s.aval[s.sel] || (s.aval[s.sel] = {}); a.ok = v; agendar(fr, 'aval', s.sel);
-    if (v === 'sim') {
-      const prox = vis.slice(idx + 1).concat(vis.slice(0, Math.max(idx, 0))).find((i) => !(s.aval[i.key] || {}).ok);
-      if (prox) s.sel = prox.key; else if (vis[idx + 1]) s.sel = vis[idx + 1].key;
-    }
-    atualizaAval(fr, v === 'nao');
-  }
-  function moverSel(fr, d) {
-    const s = state[fr], vis = avalVisiveis(fr), i = vis.findIndex((x) => x.key === s.sel);
-    const n = vis[Math.min(vis.length - 1, Math.max(0, i + d))];
-    if (n && n.key !== s.sel) { s.sel = n.key; atualizaAval(fr); }
-  }
-  function faltaTxt(fr) {
-    const c = contagemAval(fr);
-    if (c.nao) return `<span style="color:var(--bad)">${int(c.nao)} item(ns) não de acordo. Use "Devolver para ajuste".</span>`;
-    if (c.sem) return `<span class="muted">Faltam ${int(c.sem)} item(ns) sem aval no painel acima.</span>`;
-    return '<span style="color:var(--ok)">Todos os itens de acordo. Pode aprovar.</span>';
-  }
+  const classeAval = (fr, key) => { const a = state[fr].aval[key]; return mostraAval(state[fr]) && a && a.ok ? 'aval-' + a.ok : ''; };
   // Trâmite como linha do tempo, com o passo que está aberto agora no fim.
   function tramiteLinha(fr) {
-    const s = state[fr], f = s.fluxo, st = f.status;
-    const cls = (a) => (/Aprovado/.test(a) ? 'ok' : /Devolvido/.test(a) ? 'bad' : 'info');
+    const s = state[fr], f = s.fluxo;
+    const cls = (a) => (/Aprovado|Concluído/.test(a) ? 'ok' : /Devolvido/.test(a) ? 'bad' : 'info');
     const itens = [];
     if (s.conf && s.conf.criado_em) itens.push(`<li class="info"><span class="tl-pt" aria-hidden="true"></span><div><b>Conferência processada</b> <span class="muted">por ${esc(s.conf.criado_por)} em ${esc(s.conf.criado_em)}</span></div></li>`);
     f.tramite.forEach((t) => itens.push(`<li class="${cls(t.acao)}"><span class="tl-pt" aria-hidden="true"></span><div><b>${esc(t.acao)}</b> <span class="muted">por ${esc(t.por)} em ${esc(t.em)}</span>${t.obs ? `<p>${esc(t.obs)}</p>` : ''}</div></li>`));
-    const prox = st === 'em_aprovacao' ? `Aguardando o aval e a decisão de ${s.valPor || 'a aprovadora'}` : st === 'devolvido' ? 'Aguardando o ajuste e o reenvio da executora' : st === 'rascunho' ? 'Aguardando o envio para aprovação' : '';
-    if (prox) itens.push(`<li class="tl-agora"><span class="tl-pt" aria-hidden="true"></span><div><b>${esc(prox)}</b></div></li>`);
-    return `<div class="card" id="sec-tramite"><div class="card-head"><h2>Trâmite</h2><span class="small muted">${f.tramite.length ? int(f.tramite.length) + ' registro(s)' : 'nenhum envio ainda'}</span></div><ol class="tl">${itens.join('')}</ol></div>`;
+    if (aberta(s)) itens.push('<li class="tl-agora"><span class="tl-pt" aria-hidden="true"></span><div><b>Em conferência</b></div></li>');
+    return `<div class="card" id="sec-tramite"><div class="card-head"><h2>Trâmite</h2></div><ol class="tl">${itens.join('')}</ol></div>`;
   }
-  function decisaoBox(fr) {
-    const s = state[fr], f = s.fluxo;
-    return `<div class="card decisao" id="decisao-${fr}"><div class="card-head"><h2>Decisão final</h2>${pill('warn', 'Aguardando aprovação de ' + s.valPor)}</div>
-      <p class="small muted" style="margin-bottom:12px">Enviado por ${esc(f.envio.por)} em ${esc(f.envio.em)}.${f.envio.obs ? ' Comentário: ' + esc(f.envio.obs) : ''} As outras abas ficam abertas para consulta.</p>
-      <div class="row" style="margin-bottom:12px">
-        ${R.ativo ? `<label class="fld">Aprovado por<input type="text" value="${esc(R.me.nome)}" disabled></label>` : `<label class="fld">Aprovado por<input type="text" data-bind="${fr}.valPor" value="${esc(s.valPor)}"></label>`}
-        <label class="fld" style="flex:1;min-width:240px">Parecer<input type="text" data-bind="${fr}.valObs" value="${esc(s.valObs)}" placeholder="Obrigatório para devolver sem item marcado"></label>
-      </div>
-      <label class="check" style="margin-bottom:14px"><input type="checkbox" data-bind="${fr}.valCheck" ${s.valCheck ? 'checked' : ''}>${fr === 'f1' ? 'Conferi as pendências, as decisões e as justificativas' : 'Conferi o consolidado, o check e as exceções'}</label>
-      <div class="btns"><button class="btn" data-action="fluxo-aprovar" data-fr="${fr}">Aprovar</button><button class="btn danger" data-action="fluxo-devolver" data-fr="${fr}">Devolver para ajuste</button><button class="btn ghost" data-action="fluxo-previa" data-fr="${fr}">Prévia do relatório</button><span class="small" id="decisao-falta-${fr}" style="margin-left:6px">${faltaTxt(fr)}</span></div></div>`;
-  }
-
-  // Cartões da aba Aprovação (envio, devolução ou aprovação registrada) e da aba Relatórios.
-  function cardFluxo(fr, s, acoesExcel) {
-    const f = s.fluxo, st = f.status, f1 = fr === 'f1';
-    let corpo = '';
-    if (st === 'rascunho' || st === 'devolvido') {
-      const d = f1 ? progDecisoes() : null;
-      corpo = (st === 'devolvido' ? `<div class="alert bad"><div><b>Devolvido por ${esc(f.devolucao.por)} em ${esc(f.devolucao.em)}.</b>${esc(f.devolucao.obs)}</div></div><h3 style="margin:14px 0 6px">Aval da aprovadora</h3>${resumoAvalHTML(fr)}<p class="small muted" style="margin:6px 0 14px">Os itens em desacordo aparecem em vermelho ${f1 ? 'nas abas Pendências e Regras aplicadas' : 'no consolidado da Visão geral'}, com a observação dela.</p>` : '') +
-        (podeExecutar() ? '' : '<p class="small muted" style="margin-bottom:10px">Quem registra as decisões e envia para aprovação é a executora.</p>') + roAbre(podeExecutar()) +
-        `<p class="muted" style="margin-bottom:14px">${f1 ? 'Registre as decisões das pendências e envie para aprovação.' : 'Confira o consolidado, o check e as exceções e envie para aprovação.'} A aprovadora dá o aval item a item e aprova ou devolve. O relatório final e o Excel ficam na aba Relatórios, liberados depois da aprovação.</p>
-        ${d && d.faltam ? `<div class="alert warn"><div><b>${int(d.faltam)} de ${int(d.total)} pendência(s) ainda sem decisão.</b>Dá para enviar assim mesmo: a aprovadora vê esses itens como "Sem decisão registrada".</div><button type="button" class="btn ghost sm" data-action="f1-ver-sem-dec" style="margin-left:auto">Ver as que faltam</button></div>` : ''}
-        <div class="row" style="margin-bottom:12px">
-          ${camposEnvio(fr, s)}
-          <label class="fld" style="flex:1;min-width:220px">Comentário para a aprovação<input type="text" data-bind="${fr}.envObs" value="${esc(s.envObs)}" placeholder="${st === 'devolvido' ? 'O que foi ajustado' : 'Opcional'}"></label>
-        </div>
-        <div class="btns"><button class="btn" data-action="fluxo-enviar" data-fr="${fr}">${st === 'devolvido' ? 'Reenviar para aprovação' : 'Enviar para aprovação'}</button><span class="lock">Relatório final liberado após a aprovação</span></div>` + roFecha(podeExecutar());
-    } else if (st === 'aprovado') {
-      corpo = `<div class="alert ok"><div><b>Aprovado por ${esc(f.aprovacao.por)} em ${esc(f.aprovacao.em)}.</b>${f.aprovacao.parecer ? esc(f.aprovacao.parecer) : 'Sem observações.'}</div></div><h3 style="margin:14px 0 6px">Aval da aprovadora</h3>${resumoAvalHTML(fr)}`;
-    }
-    const aprov = st === 'em_aprovacao' ? '' : `<div class="card" id="sec-aprov"><div class="card-head"><h2>${st === 'aprovado' ? 'Aprovação' : 'Envio para aprovação'}</h2>${pill(STATUS_FLUXO[st][0], STATUS_FLUXO[st][1])}</div>${corpo}</div>`;
-    const ok = st === 'aprovado';
-    const fim = `<div class="card ${ok ? 'final' : ''}" id="sec-final"><div class="card-head"><h2>Relatório final</h2>${ok ? pill('ok', 'Liberado') : pill('mute', 'Liberado após a aprovação')}</div>
-      ${ok ? '<p class="muted" style="margin-bottom:14px">Relatório final em HTML, no formato de painel, com o carimbo da aprovação. Abre em qualquer navegador e pode ser impresso ou salvo em PDF. O Excel traz a base completa.</p>' : '<p class="muted" style="margin-bottom:14px">Liberado assim que a aprovação for registrada. Até lá, a prévia fica com a aprovadora, na aba Aprovação.</p>'}
-      <div class="btns">
-        <button class="btn" data-action="fluxo-relatorio" data-fr="${fr}" ${ok ? '' : 'disabled'}>Baixar relatório final (HTML)</button>
-        <button class="btn ghost" data-action="fluxo-abrir" data-fr="${fr}" ${ok ? '' : 'disabled'}>Abrir relatório</button>
-        ${acoesExcel.map(([a, t]) => `<button class="btn ghost" data-action="${a}" ${ok ? '' : 'disabled'}>${esc(t)}</button>`).join('')}
-      </div></div>`;
-    return { aprov, fim };
+  // Aba Relatório final: concluir enquanto está aberta, baixar depois.
+  function cardFinal(fr, acoesExcel) {
+    const s = state[fr], ok = !aberta(s), exec = podeExecutar(), d = fr === 'f1' ? progDecisoes() : null, df = fr === 'f2' ? difsF2(s.res).length : 0, f = fimDe(s.fluxo);
+    if (ok) return `<div class="card final" id="sec-final"><div class="card-head"><h2>Relatório final</h2>${pill('ok', 'Liberado')}</div>
+      <div class="alert ok"><div><b>Concluída por ${esc(f.por)} em ${esc(f.em)}.</b>${esc(f.obs || f.parecer || 'Sem observações.')}</div></div>
+      <p class="muted" style="margin-bottom:14px">O relatório em HTML abre em qualquer navegador e pode ser impresso ou salvo em PDF. O Excel traz a base completa.</p>
+      <div class="btns"><button class="btn p" data-action="fluxo-abrir" data-fr="${fr}">Abrir relatório</button><button class="btn ghost" data-action="fluxo-relatorio" data-fr="${fr}">Baixar relatório final (HTML)</button>${acoesExcel.map(([a, t]) => `<button class="btn ghost" data-action="${a}">${esc(t)}</button>`).join('')}</div></div>`;
+    return `<div class="card" id="sec-final"><div class="card-head"><h2>Concluir a conferência</h2>${pill('info', 'Em conferência')}</div>
+      <p class="muted" style="margin-bottom:14px">Ao concluir, o relatório final e o Excel saem na hora, a conferência vai para o histórico no seu nome e as decisões ficam travadas.</p>
+      ${d && d.faltam ? `<div class="alert warn"><div><b>${int(d.faltam)} de ${int(d.total)} pendência(s) ainda sem decisão.</b>Dá para concluir assim mesmo: elas saem no relatório como "Sem decisão".</div><button type="button" class="btn ghost sm" data-action="f1-ver-sem-dec" style="margin-left:auto">Ver as que faltam</button></div>` : ''}
+      ${df ? `<div class="alert warn"><div><b>${int(df)} unidade(s) com diferença no check.</b>Dá para concluir assim mesmo: a diferença sai no relatório.</div><button type="button" class="btn ghost sm" data-action="aba" data-fr="f2" data-v="chk" style="margin-left:auto">Ver o check</button></div>` : ''}
+      ${exec ? `<div class="row" style="margin-bottom:14px">${R.ativo ? '' : `<label class="fld">Concluída por<input type="text" data-bind="${fr}.envPor" value="${esc(s.envPor)}"></label>`}<label class="fld" style="flex:1;min-width:220px">Observação<input type="text" data-bind="${fr}.obsFim" value="${esc(s.obsFim)}" placeholder="Opcional, sai no relatório"></label></div>` : '<p class="small muted" style="margin-bottom:12px">Seu perfil é de consulta. Quem conclui é quem executa.</p>'}
+      <div class="btns">${exec ? `<button class="btn p" data-action="fluxo-concluir" data-fr="${fr}">Concluir conferência</button>` : ''}<button class="btn ghost" data-action="fluxo-previa" data-fr="${fr}">Prévia do relatório</button></div></div>`;
   }
 
   // ======================================================== FRENTE 2
@@ -1042,10 +861,7 @@
     const difs = difsF2(r);
     const ex = r.excecoes;
 
-    const fl = cardFluxo('f2', s, [['f2-export', 'Resumo completo (Excel)']]);
-    if (aba === 'aprov') return html + blocoAprovacao('f2') + fl.aprov + tramiteLinha('f2');
-    // Relatórios: relatório final, Excel e, embaixo, as bases do mês.
-    if (aba === 'rel') return html + fl.fim + cardUpload('Arquivos de entrada · bases do mês', s, upInner, resumoArq);
+    if (aba === 'rel') return html + `<div class="dash"><div class="d8">${cardFinal('f2', [['f2-export', 'Resumo completo (Excel)']])}</div><div class="d4">${tramiteLinha('f2')}</div></div>` + cardUpload('Arquivos de entrada · bases do mês', s, upInner, resumoArq);
     if (aba === 'regras') return html + cardRegrasAplicadas(r);
 
     // Check e exceções: a área de trabalho da Frente 2.
@@ -1053,33 +869,31 @@
       <div class="tbl-wrap"><table><thead><tr><th>Unidade</th><th class="num">Faturamento resumo</th><th class="num">Faturamento razão</th><th class="num">Diferença</th><th class="num">Alunos resumo</th><th class="num">Alunos BI</th><th class="num">Diferença</th></tr></thead><tbody>
       ${r.unidades.map((u) => { const c = u.check; const okF = Math.abs(c.difFaturamento) <= 0.05, okA = c.difAlunos === 0; return `<tr><td>${esc(u.unidade)}</td><td class="num">${n2(c.faturamentoResumo)}</td><td class="num">${n2(c.faturamentoRazao)}</td><td class="num" style="color:${okF ? 'var(--ok)' : 'var(--bad)'}">${n2(c.difFaturamento)}</td><td class="num">${int(c.alunosResumo)}</td><td class="num">${int(c.alunosBI)}</td><td class="num" style="color:${okA ? 'var(--ok)' : 'var(--bad)'}">${int(c.difAlunos)}</td></tr>`; }).join('')}
       </tbody></table></div>
-      <div class="box aberto"><div class="box-t">Lançamentos sem aluno classificado (${int(ex.semAluno.length)})</div>${ex.semAluno.length ? `<div class="tbl-wrap tbl-scroll"><table><thead><tr><th>Unidade</th><th>Conta</th><th>Tópico</th><th>RA</th><th>Data</th><th>Histórico</th><th class="num">Movimento</th></tr></thead><tbody>${ex.semAluno.slice(0, 300).map((x) => `<tr><td>${esc(x.unidade)}</td><td class="mono">${esc(x.conta)}</td><td>${esc(x.topico)}</td><td class="mono">${esc(x.ra)}</td><td>${esc(dataBR(x.data))}</td><td class="small">${esc(x.historico)}</td><td class="num">${n2(x.movimento)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Nenhum. Todos os lançamentos foram classificados pelo RA.</p>'}</div>
+      </div>${cardSemAluno(ex.semAluno)}<div class="dash"><div class="card d8"><div class="card-head"><h2>Outras exceções</h2></div>
       <div class="box aberto"><div class="box-t">Lançamentos fora das unidades do resumo (${int(ex.foraUnidade.length)})</div>${ex.foraUnidade.length ? `<div class="tbl-wrap tbl-scroll"><table><thead><tr><th>Filial</th><th>C. custo</th><th>Conta</th><th>Tópico</th><th>Data</th><th>Histórico</th><th class="num">Movimento</th></tr></thead><tbody>${ex.foraUnidade.slice(0, 300).map((x) => `<tr><td>${esc(x.filial)}</td><td>${esc(x.cc)}</td><td class="mono">${esc(x.conta)}</td><td>${esc(x.topico)}</td><td>${esc(dataBR(x.data))}</td><td class="small">${esc(x.historico)}</td><td class="num">${n2(x.movimento)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Nenhum.</p>'}</div>
+      </div><div class="card d4">
       <div class="box aberto"><div class="box-t">Contas de receita sem tópico (${int(ex.contasSemTopico.length)}) · não entram no resumo</div>${ex.contasSemTopico.length ? `<p class="small muted" style="margin-bottom:8px">Se alguma dessas contas deve entrar, mapeie em Regras e parâmetros &gt; Tópicos do resumo.</p><div class="tbl-wrap"><table><thead><tr><th>Conta</th><th class="num">Lançamentos</th><th class="num">Movimento</th></tr></thead><tbody>${ex.contasSemTopico.map((x) => `<tr><td class="mono">${esc(x.conta)}</td><td class="num">${int(x.qtd)}</td><td class="num">${n2(x.movimento)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Nenhuma.</p>'}</div>
-      </div>`;
+      </div></div>`;
 
     // Visão geral: indicadores, consolidado e o detalhe por unidade como sub-aba.
     const sub = ['cons', 'det'].includes(s.sub) ? s.sub : 'cons';
-    html += `<div class="card" id="sec-visao"><div class="card-head"><h2>${esc('Resumo · ' + compBR(s.competencia))}</h2></div>
-      <div class="grid k" style="margin-bottom:16px">
-        ${kpi('Faturamento por semestre', brl(Math.abs(tg[T.FAT])), 'todas as unidades')}
-        ${kpi('Alunos (BI)', int(tg.qtd), 'pagante + ProUni + FIES')}
-        ${kpi('Ticket médio', brl(Math.abs(tg.ticket)), 'faturamento ÷ alunos')}
-        ${kpi('Check razão x resumo', difs.length ? int(difs.length) + ' unidade(s)' : 'OK', difs.length ? 'com diferença' : 'faturamento e alunos batem', difs.length ? 'bad' : 'ok')}
+    html += `<div class="tiles" id="sec-visao">
+        ${tile('Faturamento por semestre', brl(Math.abs(tg[T.FAT])), 'todas as unidades', 'soma', 't1')}
+        ${tile('Alunos (BI)', int(tg.qtd), 'pagante + ProUni + FIES', 'gente', 't2')}
+        ${tile('Ticket médio', brl(Math.abs(tg.ticket)), 'faturamento ÷ alunos', 'data', 't3')}
+        ${tile('Check razão x resumo', difs.length ? int(difs.length) + ' unidade(s)' : 'OK', difs.length ? 'com diferença: ver o check' : 'faturamento e alunos batem', difs.length ? 'pend' : 'ok', difs.length ? 'tbad' : 't4', 'data-action="aba" data-fr="f2" data-v="chk"')}
       </div>
-      ${difs.length ? `<div class="alert bad" style="margin-bottom:0"><div><b>Diferença entre resumo e razão/BI.</b>${difs.map((u) => esc(u.unidade)).join(', ')}. Veja o check e as exceções.</div><button type="button" class="btn sm" data-action="aba" data-fr="f2" data-v="chk" style="margin-left:auto">Ver o check</button></div>`
-        : '<div class="alert ok" style="margin-bottom:0"><div><b>Check fechado.</b>O faturamento de cada unidade bate com o razão e a quantidade de alunos bate com o BI.</div></div>'}
-      <div class="g2" style="margin-top:16px">${barras('Faturamento por unidade <span class="small muted">· clique para abrir o detalhe</span>', r.consolidado.map((c) => [c.unidade, Math.abs(c[T.FAT] || 0), `data-action="f2-ir-unidade" data-u="${esc(c.unidade)}"`, difs.includes(r.unidades.find((u) => u.unidade === c.unidade)) ? 'bad' : 'info', brl(Math.abs(c[T.FAT] || 0))]).sort((a, b) => b[1] - a[1]))}
-        ${barras('Alunos por unidade (BI) <span class="small muted">· clique para abrir o detalhe</span>', r.consolidado.map((c) => [c.unidade, c.qtd || 0, `data-action="f2-ir-unidade" data-u="${esc(c.unidade)}"`, 'info']).sort((a, b) => b[1] - a[1]))}</div></div>`;
+      <div class="g2">${barras('Faturamento por unidade <span class="small muted">· clique para abrir o detalhe</span>', r.consolidado.map((c) => [c.unidade, Math.abs(c[T.FAT] || 0), `data-action="f2-ir-unidade" data-u="${esc(c.unidade)}"`, difs.includes(r.unidades.find((u) => u.unidade === c.unidade)) ? 'bad' : 'info', brl(Math.abs(c[T.FAT] || 0))]).sort((a, b) => b[1] - a[1]))}
+        ${barras('Alunos por unidade (BI) <span class="small muted">· clique para abrir o detalhe</span>', r.consolidado.map((c) => [c.unidade, c.qtd || 0, `data-action="f2-ir-unidade" data-u="${esc(c.unidade)}"`, 'info']).sort((a, b) => b[1] - a[1]))}</div>`;
     html += subAbas('f2', [['cons', 'Consolidado'], ['det', 'Detalhe por unidade']], sub);
     if (sub === 'cons') {
       const principais = r.topicos.filter((t) => r.topicos.slice().sort((a, b) => Math.abs(tg[b] || 0) - Math.abs(tg[a] || 0)).slice(0, 5).includes(t));
       const todas = s.colunas === 'todos' || r.topicos.length <= 6, cols = todas ? r.topicos : principais;
       return html + `<div class="card" id="sec-cons"><div class="card-head"><h2>Consolidado</h2>${r.topicos.length > 6 ? `<div class="seg" role="group" aria-label="Colunas de tópicos"><button type="button" data-action="f2-colunas" data-v="princ" class="${todas ? '' : 'on'}">Tópicos principais (5)</button><button type="button" data-action="f2-colunas" data-v="todos" class="${todas ? 'on' : ''}">Todos (${int(r.topicos.length)})</button></div>` : ''}</div>
       <div class="tbl-wrap"><table class="fix1"><thead><tr><th>Unidade</th>${avalHead(s)}<th class="num">Qtd alunos</th><th class="num">Ticket médio</th><th class="num">Ticket médio líquido</th>${cols.map((t) => `<th class="num">${esc(t)}</th>`).join('')}</tr></thead><tbody>
-      ${[...r.consolidado, tg].map((c, i, a) => { const tot = i === a.length - 1; return `<tr class="${tot ? 'total' : classeAval('f2', 'u:' + c.unidade)}"><td>${esc(c.unidade)}${tot ? '' : `<span class="cv-marcas" data-cvmark="${esc('f2|u:' + c.unidade)}">${marcasConv(itemDec('f2', 'u:' + c.unidade))}</span>`}</td>${tot ? (mostraAval(s) ? '<td></td><td></td>' : '') : avalCells('f2', 'u:' + c.unidade)}<td class="num">${int(c.qtd)}</td><td class="num">${n2(c.ticket)}</td><td class="num">${n2(c.ticketLiquido)}</td>${cols.map((t) => `<td class="num">${n2(c[t])}</td>`).join('')}</tr>`; }).join('')}
+      ${[...r.consolidado, tg].map((c, i, a) => { const tot = i === a.length - 1; return `<tr class="${tot ? 'total' : classeAval('f2', 'u:' + c.unidade)}"><td>${esc(c.unidade)}${tot ? '' : `<span class="cv-marcas" data-cvmark="${esc('f2|u:' + c.unidade)}">${marcasConv(itemDec('f2', 'u:' + c.unidade))}</span>`}</td>${tot ? (mostraAval(s) ? '<td></td><td></td>' : '') : avalCells('f2', 'u:' + c.unidade)}<td class="num">${int(c.qtd)}</td><td class="num">${n2(c.ticket)}</td><td class="num">${n2(c.ticketLiquido)}</td>${cols.map((t) => celConta(c[t], tot ? '' : c.unidade, t)).join('')}</tr>`; }).join('')}
       </tbody></table></div>
-      <p class="small muted" style="margin-top:8px">Valores com o sinal do razão (receita negativa, deduções positivas), igual à planilha do resumo.</p></div>`;
+      <p class="small muted" style="margin-top:8px">Valores com o sinal do razão (receita negativa, deduções positivas), igual à planilha do resumo. ${avisoContas()}</p></div>` + painelConta();
     }
 
     const un = r.unidades.find((u) => u.unidade === s.unidade) || r.unidades[0];
@@ -1092,12 +906,50 @@
       <div class="kcards" style="margin-bottom:16px"><div class="kc"><span class="l">Alunos ativos</span><span class="v">${int(t.qtd)}</span><span class="s">pagante + ProUni + FIES</span></div><div class="kc"><span class="l">Receita bruta</span><span class="v">${brl(t.receitaBruta)}</span><span class="s">ticket bruto ${brl(t.ticketBruto)}</span></div><div class="kc"><span class="l">Receita líquida</span><span class="v">${brl(t.receitaLiquida)}</span><span class="s">${t.receitaBruta ? n2((t.receitaLiquida / t.receitaBruta) * 100) + '% da bruta' : '-'}</span></div><div class="kc destaque"><span class="l">Ticket médio líquido</span><span class="v">${brl(t.ticketLiquido)}</span><span class="s">receita líquida ÷ alunos</span></div></div>
       <div class="tabs" role="tablist">${['SEMESTRES', 'PAGANTE', 'PROUNI', 'FIES', 'TOTAL'].map((b) => `<button type="button" role="tab" aria-selected="${bl === b}" class="${bl === b ? 'on' : ''}" data-action="f2-bloco" data-v="${b}">${b === 'SEMESTRES' ? 'Resumo por semestre' : b === 'TOTAL' ? 'Total por tipo' : b === 'PROUNI' ? 'ProUni' : b.charAt(0) + b.slice(1).toLowerCase()}</button>`).join('')}</div>
       ${bl === 'SEMESTRES' ? tabelaSemestres(un) : `<div class="tbl-wrap"><table><thead><tr><th>${linhas ? 'Semestre' : 'Tipo de aluno'}</th><th class="num">Qtd</th><th class="num">Ticket médio</th>${r.topicos.map((x) => `<th class="num">${esc(x)}</th>`).join('')}<th class="num">Ticket médio líquido</th></tr></thead><tbody>
-      ${linhas ? linhas.map((l) => `<tr><td>${esc(l.serie)}º</td><td class="num">${int(l.qtd)}</td><td class="num">${n2(l.ticket)}</td>${r.topicos.map((x) => `<td class="num">${n2(l.valores[x])}</td>`).join('')}<td class="num">${n2(l.ticketLiquido)}</td></tr>`).join('') +
-        `<tr class="total"><td>Total</td><td class="num">${int(un.totalBloco[bl].qtd)}</td><td class="num">${n2(un.totalBloco[bl].ticket)}</td>${r.topicos.map((x) => `<td class="num">${n2(un.totalBloco[bl].valores[x])}</td>`).join('')}<td class="num">${n2(un.totalBloco[bl].ticketLiquido)}</td></tr>`
-        : FAT.resumo.TIPOS_ALUNO.map((x) => `<tr><td>${esc(x)}</td><td class="num">${int(un.totalBloco[x].qtd)}</td><td class="num">${n2(un.totalBloco[x].ticket)}</td>${r.topicos.map((k) => `<td class="num">${n2(un.totalBloco[x].valores[k])}</td>`).join('')}<td class="num">${n2(un.totalBloco[x].ticketLiquido)}</td></tr>`).join('') +
-        `<tr class="total"><td>Total da unidade</td><td class="num">${int(un.total.qtd)}</td><td class="num">${n2(un.total.ticket)}</td>${r.topicos.map((k) => `<td class="num">${n2(un.total.valores[k])}</td>`).join('')}<td class="num">${n2(un.total.ticketLiquido)}</td></tr>`}
-      </tbody></table></div>`}
-      <div class="box aberto conv-box"><div class="box-t">Conversa sobre a unidade ${esc(un.unidade)}</div>${conversaHTML('f2', 'u:' + un.unidade)}</div></div>`;
+      ${linhas ? linhas.map((l) => `<tr><td>${esc(l.serie)}º</td><td class="num">${int(l.qtd)}</td><td class="num">${n2(l.ticket)}</td>${r.topicos.map((x) => celConta(l.valores[x], un.unidade, x, bl, l.serie)).join('')}<td class="num">${n2(l.ticketLiquido)}</td></tr>`).join('') +
+        `<tr class="total"><td>Total</td><td class="num">${int(un.totalBloco[bl].qtd)}</td><td class="num">${n2(un.totalBloco[bl].ticket)}</td>${r.topicos.map((x) => celConta(un.totalBloco[bl].valores[x], un.unidade, x, bl)).join('')}<td class="num">${n2(un.totalBloco[bl].ticketLiquido)}</td></tr>`
+        : FAT.resumo.TIPOS_ALUNO.map((x) => `<tr><td>${esc(x)}</td><td class="num">${int(un.totalBloco[x].qtd)}</td><td class="num">${n2(un.totalBloco[x].ticket)}</td>${r.topicos.map((k) => celConta(un.totalBloco[x].valores[k], un.unidade, k, x)).join('')}<td class="num">${n2(un.totalBloco[x].ticketLiquido)}</td></tr>`).join('') +
+        `<tr class="total"><td>Total da unidade</td><td class="num">${int(un.total.qtd)}</td><td class="num">${n2(un.total.ticket)}</td>${r.topicos.map((k) => celConta(un.total.valores[k], un.unidade, k)).join('')}<td class="num">${n2(un.total.ticketLiquido)}</td></tr>`}
+      </tbody></table></div><p class="small muted" style="margin-top:8px">${avisoContas()}</p>`}
+      <div class="box aberto conv-box"><div class="box-t">Conversa sobre a unidade ${esc(un.unidade)}</div>${conversaHTML('f2', 'u:' + un.unidade)}</div></div>` + painelConta();
+  }
+
+  // ---------- contas que formam cada valor do resumo ----------
+  const calculado = (t) => t === FAT.resumo.T.IMPOSTOS || t === FAT.resumo.T.PDD;
+  const avisoContas = () => (state.f2.res.composicao ? 'Clique num valor para ver as contas que formam ele.' : 'Para abrir as contas de cada valor, processe o resumo de novo: este foi gerado antes dessa opção existir.');
+  function celConta(v, unidade, topico, tipo, serie) {
+    if (!state.f2.res.composicao || Math.abs(v || 0) < 0.005) return `<td class="num">${n2(v)}</td>`;
+    const l = calculado(topico) ? null : FAT.resumo.contasDe(state.f2.res, { unidade, topico, tipo, serie });
+    const dica = l ? l.slice(0, 5).map((c) => `${c.conta}: ${n2(c.valor)}`).join('\n') + (l.length > 5 ? `\ne mais ${l.length - 5}` : '') : 'Valor calculado pelo portal';
+    return `<td class="num"><button type="button" class="vconta" data-action="f2-conta" data-u="${esc(unidade)}" data-t="${esc(topico)}" data-tipo="${esc(tipo || '')}" data-serie="${serie == null ? '' : esc(serie)}" data-valor="${v}" title="${esc(dica)}">${n2(v)}</button></td>`;
+  }
+  function painelConta() {
+    const c = state.f2.conta, r = state.f2.res;
+    if (!c || !r.composicao) return '';
+    const onde = [c.unidade || 'Todas as unidades', c.tipo && c.tipo.charAt(0) + c.tipo.slice(1).toLowerCase(), c.serie != null && c.serie + 'º semestre'].filter(Boolean).join(' · ');
+    let corpo;
+    if (calculado(c.topico)) {
+      const u = r.unidades.find((x) => x.unidade === c.unidade), pdd = c.topico === FAT.resumo.T.PDD;
+      corpo = `<p>Este valor não vem de uma conta: o portal calcula com o percentual de ${pdd ? 'PDD' : 'ISS'} de cada unidade${u ? ` (${n2((pdd ? u.pdd : u.iss) * 100)}% em ${esc(u.unidade)})` : ''}, cadastrado em Regras e parâmetros &gt; Unidades do resumo.</p>${pdd ? '<p class="small muted" style="margin-top:8px">O PDD do semestre inteiro é lançado no bloco Pagante.</p>' : '<p class="small muted" style="margin-top:8px">No ProUni o ISS é zero.</p>'}`;
+    } else {
+      const l = FAT.resumo.contasDe(r, c), soma = l.reduce((a, x) => a + x.valor, 0), dif = c.valor - soma;
+      corpo = `<div class="tbl-wrap"><table><thead><tr><th>Conta contábil</th><th class="num">Lançamentos</th><th class="num">Valor</th></tr></thead><tbody>${l.map((x) => `<tr><td class="mono">${esc(x.conta)}</td><td class="num">${int(x.qtd)}</td><td class="num">${n2(x.valor)}</td></tr>`).join('')}<tr class="total"><td>Total</td><td class="num">${int(l.reduce((a, x) => a + x.qtd, 0))}</td><td class="num">${n2(soma)}</td></tr></tbody></table></div>${Math.abs(dif) > 0.05 ? `<div class="alert bad" style="margin-top:12px"><div><b>Diferença de ${n2(dif)}</b>A soma das contas não bate com o valor do resumo. Avise a Master Project.</div></div>` : '<p class="small muted" style="margin-top:10px">A soma das contas bate com o valor do resumo. O Excel traz essa abertura completa na aba "Contas por valor".</p>'}`;
+    }
+    return painel('conta-dw', c.topico, `${esc(onde)} · ${n2(c.valor)}`, corpo, '', 'f2-conta-fechar');
+  }
+  // Lançamentos sem aluno: primeiro o que precisa de análise, depois o que o portal já explica.
+  function cardSemAluno(lista) {
+    const g = FAT.resumo.separarSemAluno(lista), LIM = 300;
+    const saldos = (x) => `<td class="num">${int(x.qtd)}</td><td class="num">${n2(x.debitos)}</td><td class="num">${n2(x.creditos)}</td><td class="num">${n2(x.saldo)}</td>`, cab = '<th class="num">Lançamentos</th><th class="num">Débitos</th><th class="num">Créditos</th><th class="num">Saldo</th>';
+    return `<div class="card" id="sec-semaluno"><div class="card-head"><h2>Lançamentos sem aluno classificado</h2>${g.pendentes.length ? pill('warn', int(g.pendentes.length) + ' para analisar') : pill('ok', 'Nada para analisar')}</div>
+      <div class="box-t">Precisam de análise (${int(g.pendentes.length)})${g.pendentes.length ? ` · ${n2(g.valorPendentes)}` : ''}</div>
+      ${g.pendentes.length ? `<div class="tbl-wrap tbl-scroll"><table><thead><tr><th>Unidade</th><th>Conta</th><th>Tópico</th><th>RA</th><th>Data</th><th>Histórico</th><th class="num">Movimento</th></tr></thead><tbody>${g.pendentes.slice(0, LIM).map((x) => `<tr><td>${esc(x.unidade)}</td><td class="mono">${esc(x.conta)}</td><td>${esc(x.topico)}</td><td class="mono">${esc(x.ra)}</td><td>${esc(dataBR(x.data))}</td><td class="small">${esc(x.historico)}</td><td class="num">${n2(x.movimento)}</td></tr>`).join('')}</tbody></table></div>${g.pendentes.length > LIM ? `<p class="small muted" style="margin-top:8px">Mostrando ${LIM} de ${int(g.pendentes.length)}. O Excel traz todos.</p>` : ''}` : '<p class="muted">Nenhum.</p>'}
+      <div class="g2">
+        <details class="fold" ${g.qtdVestibular && !g.pendentes.length ? 'open' : ''}><summary>${pill('ok', 'Validado')} Taxa de matrícula / vestibular · ${int(g.qtdVestibular)} lançamento(s) · ${n2(g.valorVestibular)}</summary><p class="small muted">Candidato de vestibular ainda não tem matrícula na base de alunos, então não é pendência.</p>
+          ${g.vestibular.length ? `<div class="tbl-wrap tbl-scroll"><table><thead><tr><th>Unidade</th><th>Conta</th>${cab}</tr></thead><tbody>${g.vestibular.map((x) => `<tr><td>${esc(x.unidade)}</td><td class="mono">${esc(x.conta)}</td>${saldos(x)}</tr>`).join('')}</tbody></table></div>` : ''}</details>
+        <details class="fold" ${g.qtdZerados && !g.pendentes.length ? 'open' : ''}><summary>${pill('ok', 'Validado')} Zeram por RA · ${int(g.zerados.length)} RA(s) · ${int(g.qtdZerados)} lançamento(s)</summary><p class="small muted">Débitos e créditos do mesmo RA na unidade se anulam, juntando todas as contas dele.</p>
+          ${g.zerados.length ? `<div class="tbl-wrap tbl-scroll"><table><thead><tr><th>Unidade</th><th>RA</th>${cab}</tr></thead><tbody>${g.zerados.slice(0, LIM).map((x) => `<tr><td>${esc(x.unidade)}</td><td class="mono">${esc(x.ra)}</td>${saldos(x)}</tr>`).join('')}</tbody></table></div>` : ''}</details>
+      </div></div>`;
   }
 
   // Quadro das abas de unidade da planilha: alunos, ticket e receita, bruto e líquido, por semestre.
@@ -1112,7 +964,7 @@
   }
 
   // ======================================================== FRENTE 3
-  const ABAS_F3 = [['visao', 'Visão geral', 'o que a frente faz'], ['lanc', 'Lançamentos manuais', 'pela chave de cobrança'], ['regras', 'Regras aplicadas', 'classificações especiais'], ['aprov', 'Aprovação', 'mesmo fluxo das frentes 1 e 2'], ['rel', 'Relatórios', 'base para o fiscal e a auditoria']];
+  const ABAS_F3 = [['visao', 'Visão geral', 'o que a frente faz'], ['lanc', 'Lançamentos manuais', 'pela chave de cobrança'], ['regras', 'Regras aplicadas', 'classificações especiais'], ['rel', 'Relatórios', 'base para o fiscal e a auditoria']];
   function vFrente3() {
     const aba = ABAS_F3.some(([id]) => id === state.f3aba) ? state.f3aba : 'visao';
     const cartoes = (lista) => `<div class="f3-lista">${lista.map(([t, d]) => `<div><b>${esc(t)}</b><span>${esc(d)}</span></div>`).join('')}</div>`;
@@ -1124,24 +976,20 @@
           <tr><td class="muted">2</td><td>Preencher os lançamentos manuais pela chave de cobrança: nome, nº do aluno, situação e pagante/FIES.</td></tr>
           <tr><td class="muted">3</td><td>Tratar as classificações especiais: vestibular, clínicas, outras receitas, programas de bolsas e períodos anteriores.</td></tr>
           <tr><td class="muted">4</td><td>Classificar cobrança zerada x regular para emissão de NF e consolidar a base pronta para a auditoria.</td></tr>
-          <tr><td class="muted">5</td><td>Liberar a base para o fiscal (Bianca) após a aprovação da Raquel.</td></tr>
+          <tr><td class="muted">5</td><td>Liberar a base para o fiscal (Bianca) quando a conferência for concluída.</td></tr>
         </tbody></table></div></div>
       <div class="card"><div class="card-head"><h2>Dependências</h2></div>
         <p>Atualização do Lyceum para a versão 10 · Base única da Frente 2 · Definição com o fiscal sobre a vinculação cobrança x NF.</p>
-        <p class="muted small" style="margin-top:8px">Time: Raquel (aprova) · Bianca (fiscal) · Master Project (execução)</p></div>`;
+        <p class="muted small" style="margin-top:8px">Time: Raquel · Bianca (fiscal) · Master Project (execução)</p></div>`;
     if (aba === 'lanc') corpo = `<div class="card"><div class="card-head"><h2>Lançamentos manuais</h2>${pill('mute', 'Disponível depois do Lyceum v10')}</div>
       <p class="muted" style="margin-bottom:12px">A área de trabalho desta frente: cada lançamento manual recebe os dados do aluno pela chave de cobrança. Os filtros e o painel de detalhe seguem o mesmo padrão da aba Pendências da Frente 1.</p>
       <div class="tbl-wrap"><table><thead><tr><th>Chave de cobrança</th><th>Aluno</th><th>Nº do aluno</th><th>Situação</th><th>Pagante ou FIES</th><th>Classificação</th><th class="num">Valor</th></tr></thead><tbody><tr><td colspan="7"><div class="empty">Os lançamentos aparecem aqui quando a base única estiver disponível.</div></td></tr></tbody></table></div></div>`;
     if (aba === 'regras') corpo = `<div class="card"><div class="card-head"><h2>Classificações especiais</h2><a class="btn ghost sm" href="#regras">Regras e parâmetros</a></div>
       <p class="muted" style="margin-bottom:14px">Cada classificação vai virar uma regra em Regras e parâmetros, como nas frentes 1 e 2, ajustável pelo time sem depender de desenvolvimento.</p>
       ${cartoes([['Vestibular', 'Receitas do processo seletivo.'], ['Clínicas', 'Atendimentos das clínicas.'], ['Outras receitas', 'O que não é mensalidade.'], ['Programas de bolsas', 'Descontos e bolsas por programa.'], ['Períodos anteriores', 'Cobranças de competências passadas.'], ['Cobrança zerada x regular', 'Define o que vai para a emissão de NF.']])}</div>`;
-    if (aba === 'aprov') corpo = `<div class="card"><div class="card-head"><h2>Aprovação</h2>${pill('mute', 'Mesmo fluxo das frentes 1 e 2')}</div>
-      <ol class="tl"><li class="info"><span class="tl-pt" aria-hidden="true"></span><div><b>Master Project envia a base consolidada</b><p>Depois de preencher os lançamentos manuais e aplicar as classificações.</p></div></li>
-        <li class="info"><span class="tl-pt" aria-hidden="true"></span><div><b>Raquel dá o aval e aprova ou devolve</b><p>Item a item, como nas outras frentes. A devolução volta para ajuste com as observações.</p></div></li>
-        <li class="ok"><span class="tl-pt" aria-hidden="true"></span><div><b>Base liberada para o fiscal (Bianca)</b><p>Só depois da aprovação.</p></div></li></ol></div>`;
-    if (aba === 'rel') corpo = `<div class="card"><div class="card-head"><h2>Relatórios</h2>${pill('mute', 'Liberados após a aprovação')}</div>
-      <p class="muted" style="margin-bottom:14px">Como nas outras frentes, o resultado só sai depois da aprovação.</p>
-      ${cartoes([['Base consolidada (Excel)', 'Pronta para a auditoria.'], ['Relatório final', 'Com o carimbo da aprovação e o trâmite.'], ['Liberação para o fiscal', 'Base para a emissão de NF.']])}
+    if (aba === 'rel') corpo = `<div class="card"><div class="card-head"><h2>Relatórios</h2>${pill('mute', 'Quando concluir')}</div>
+      <p class="muted" style="margin-bottom:14px">Como nas outras frentes, o resultado sai quando a conferência é concluída.</p>
+      ${cartoes([['Base consolidada (Excel)', 'Pronta para a auditoria.'], ['Relatório final', 'Com quem concluiu e o trâmite.'], ['Liberação para o fiscal', 'Base para a emissão de NF.']])}
       <div class="btns" style="margin-top:14px"><button class="btn" disabled>Baixar base consolidada</button><button class="btn ghost" disabled>Abrir relatório</button></div></div>`;
     return cabecalho('Frente 3', 'Base Consolidada de Faturamento', '', `<div>${pill('warn', 'Aguarda Lyceum v10')}</div>`) +
       `<nav class="etapas" role="tablist" aria-label="Assuntos da frente">${ABAS_F3.map(([id, nome, sub]) => `<button type="button" role="tab" class="et ${id === aba ? 'on' : ''}" data-action="f3-aba" data-v="${id}" aria-selected="${id === aba}"><b>${esc(nome)}</b><small>${esc(sub)}</small></button>`).join('')}</nav>
@@ -1375,43 +1223,45 @@
   const stHist = (x) => x.status || 'Aprovado';
   function vHistorico() {
     const h = historico(), st = state.hist;
-    const head = cabecalho('Gestão', 'Histórico de aprovações', R.ativo ? 'Cada aprovação e devolução feita no portal, com o relatório final.' : 'Cada aprovação e devolução feita neste navegador, com o relatório final.',
+    const head = cabecalho('Gestão', 'Histórico', R.ativo ? 'Cada conferência concluída no portal, com o relatório final. As aprovações e devoluções antigas continuam aqui.' : 'Cada conferência concluída neste navegador, com o relatório final.',
       h.length ? `<div class="btns"><button class="btn ghost sm" data-action="hist-export">Exportar (Excel)</button>${R.ativo ? '' : '<button class="btn danger sm" data-action="hist-limpar">Limpar histórico</button>'}</div>` : '');
-    if (!h.length) return head + '<div class="card"><div class="empty">Nenhuma aprovação registrada ainda.</div></div>';
+    if (!h.length) return head + '<div class="card"><div class="empty">Nenhuma conferência concluída ainda.</div></div>';
     const frentes = [...new Set(h.map((x) => x.frente).filter(Boolean))];
     const b = (st.busca || '').toLowerCase();
-    const vis = h.map((x, i) => ({ x, i })).filter(({ x }) => (st.f === 'todos' || (st.f === 'rel' ? x.relatorioId : stHist(x) === st.f)) && (!st.frente || x.frente === st.frente) && (!b || [x.por, x.obs, x.resultado, x.frente, x.rotina, compBR(x.competencia), x.em].join(' ').toLowerCase().includes(b)));
+    const vis = h.map((x, i) => ({ x, i })).filter(({ x }) => (st.f === 'todos' || (st.f === 'rel' ? x.relatorioId : st.f === 'Concluído' ? concluiu(x) : stHist(x) === st.f)) && (!st.frente || x.frente === st.frente) && (!b || [x.por, x.obs, x.resultado, x.frente, x.rotina, compBR(x.competencia), x.em].join(' ').toLowerCase().includes(b)));
     const n = (f) => h.filter(f).length;
     const sel = st.ver != null ? h[st.ver] : null;
     return head + `<div class="kcards">
-        ${kcBtn('Registros', int(h.length), 'aprovações e devoluções', 'data-action="hist-f" data-v="todos"', st.f === 'todos')}
-        ${kcBtn('Aprovadas', int(n((x) => stHist(x) === 'Aprovado')), 'com o relatório final liberado', 'data-action="hist-f" data-v="Aprovado"', st.f === 'Aprovado', 'ok')}
-        ${kcBtn('Devolvidas', int(n((x) => stHist(x) === 'Devolvido')), 'voltaram para ajuste', 'data-action="hist-f" data-v="Devolvido"', st.f === 'Devolvido', 'bad')}
+        ${kcBtn('Registros', int(h.length), 'desde o começo', 'data-action="hist-f" data-v="todos"', st.f === 'todos')}
+        ${kcBtn('Concluídas', int(n(concluiu)), 'com o relatório final', 'data-action="hist-f" data-v="Concluído"', st.f === 'Concluído', 'ok')}
+        ${!n((x) => stHist(x) === 'Devolvido') ? '' : kcBtn('Devolvidas', int(n((x) => stHist(x) === 'Devolvido')), 'de quando havia aprovação', 'data-action="hist-f" data-v="Devolvido"', st.f === 'Devolvido', 'bad')}
         ${kcBtn('Com relatório guardado', int(n((x) => x.relatorioId)), 'dá para reabrir', 'data-action="hist-f" data-v="rel"', st.f === 'rel')}
       </div>
       <div class="filtros"><label class="fld">Frente<select data-bind="hist.frente"><option value="">Todas</option>${frentes.map((f) => `<option ${st.frente === f ? 'selected' : ''}>${esc(f)}</option>`).join('')}</select></label>
-        <label class="fld grow">Buscar<input type="search" data-bind="hist.busca" value="${esc(st.busca)}" placeholder="Responsável, parecer, competência..."></label><span class="conta">${int(vis.length)} de ${int(h.length)} registros</span></div>
+        <label class="fld grow">Buscar<input type="search" data-bind="hist.busca" value="${esc(st.busca)}" placeholder="Responsável, observação, competência..."></label><span class="conta">${int(vis.length)} de ${int(h.length)} registros</span></div>
       <div class="card flush"><div class="tbl-wrap bare"><table><thead><tr><th>Data</th><th>Situação</th><th>Frente</th><th>Rotina</th><th>Competência</th><th>Responsável</th><th>Resultado</th><th>Relatório</th></tr></thead><tbody>
-      ${vis.map(({ x, i }) => `<tr class="clic ${st.ver === i ? 'op-on' : ''}" data-action="hist-ver" data-i="${i}"><td>${esc(x.em)}</td><td>${pill(stHist(x) === 'Aprovado' ? 'ok' : 'bad', stHist(x))}</td><td>${esc(x.frente)}</td><td>${esc(x.rotina || '-')}</td><td>${esc(compBR(x.competencia))}</td><td>${esc(x.por)}</td><td class="small">${esc(x.resultado)}</td><td>${x.relatorioId ? `<button class="btn ghost sm" data-action="hist-abrir" data-id="${esc(x.relatorioId)}">Abrir</button>` : '-'}</td></tr>`).join('') || '<tr><td colspan="8"><div class="empty">Nenhum registro neste filtro.</div></td></tr>'}
+      ${vis.map(({ x, i }) => `<tr class="clic ${st.ver === i ? 'op-on' : ''}" data-action="hist-ver" data-i="${i}"><td>${esc(x.em)}</td><td>${pill(concluiu(x) ? 'ok' : 'bad', stHist(x))}</td><td>${esc(x.frente)}</td><td>${esc(x.rotina || '-')}</td><td>${esc(compBR(x.competencia))}</td><td>${esc(x.por)}</td><td class="small">${esc(x.resultado)}</td><td>${x.relatorioId ? `<button class="btn ghost sm" data-action="hist-abrir" data-id="${esc(x.relatorioId)}">Abrir</button>` : '-'}</td></tr>`).join('') || '<tr><td colspan="8"><div class="empty">Nenhum registro neste filtro.</div></td></tr>'}
       </tbody></table></div></div>` +
       (sel ? painel('hist-dw', `${sel.frente} · ${compBR(sel.competencia)}`, esc(stHist(sel) + ' por ' + sel.por + ' em ' + sel.em),
-        dl([['Situação', stHist(sel)], ['Frente', sel.frente], ['Rotina', sel.rotina || '-'], ['Competência', compBR(sel.competencia)], ['Responsável', sel.por], ['Data', sel.em], ['Resultado', sel.resultado], ['Parecer', sel.obs || 'Sem observações', stHist(sel) === 'Devolvido']]),
+        dl([['Situação', stHist(sel)], ['Frente', sel.frente], ['Rotina', sel.rotina || '-'], ['Competência', compBR(sel.competencia)], ['Responsável', sel.por], ['Data', sel.em], ['Resultado', sel.resultado], ['Observação', sel.obs || 'Sem observações', stHist(sel) === 'Devolvido']]),
         sel.relatorioId ? `<button class="btn sm" data-action="hist-abrir" data-id="${esc(sel.relatorioId)}">Abrir relatório final</button>` : '<span class="small muted">Sem relatório guardado para este registro.</span>', 'hist-fechar') : '');
   }
 
   // ======================================================== USUÁRIOS (admin)
-  const PAPEIS = { ambos: 'Executa e aprova', executora: 'Só executa', aprovadora: 'Só aprova', admin: 'Administradora' };
+  const PAPEIS = { ambos: 'Executa', aprovadora: 'Só consulta', admin: 'Administradora' };
   function vUsuarios() {
     if (!R.ativo || papel() !== 'admin') return cabecalho('Gestão', 'Usuários', '') + '<div class="alert info"><div>Esta tela é só da administradora do portal compartilhado.</div></div>';
     const u = state.usuarios, nova = R.novaSenha, uf = state.usrFiltro;
-    const opts = (sel) => Object.entries(PAPEIS).map(([v, t]) => `<option value="${v}" ${sel === v ? 'selected' : ''}>${t}</option>`).join('');
+    // 'executora' e 'ambos' passaram a fazer o mesmo; quem está como 'executora' aparece como "Executa".
+    const pf = (p) => (p === 'executora' ? 'ambos' : p);
+    const opts = (sel) => Object.entries(PAPEIS).map(([v, t]) => `<option value="${v}" ${pf(sel) === v ? 'selected' : ''}>${t}</option>`).join('');
     const sit = (x) => (!x.ativo ? 'off' : x.trocar_senha ? 'novo' : 'ativo');
     const b = (uf.busca || '').toLowerCase();
-    const vis = R.usuarios.filter((x) => (uf.f === 'todos' || sit(x) === uf.f) && (!uf.papel || x.papel === uf.papel) && (!b || (x.nome + ' ' + x.email).toLowerCase().includes(b)));
+    const vis = R.usuarios.filter((x) => (uf.f === 'todos' || sit(x) === uf.f) && (!uf.papel || pf(x.papel) === uf.papel) && (!b || (x.nome + ' ' + x.email).toLowerCase().includes(b)));
     const n = (v) => R.usuarios.filter((x) => sit(x) === v).length;
     const sel = uf.ver && R.usuarios.find((x) => String(x.id) === String(uf.ver));
     const acoes = (x) => (x.id === R.me.id ? '<span class="small muted">você</span>' : `<button class="btn ghost sm" data-action="usr-senha" data-id="${esc(x.id)}">Nova senha</button> <button class="btn ${x.ativo ? 'danger' : 'ghost'} sm" data-action="usr-ativo" data-id="${esc(x.id)}" data-v="${x.ativo ? 0 : 1}">${x.ativo ? 'Desativar' : 'Reativar'}</button>`);
-    return cabecalho('Gestão', 'Usuários', 'Quem entra no portal e o que cada pessoa pode fazer. "Executa e aprova" faz o fluxo inteiro; "Só executa" e "Só aprova" limitam a uma parte.') +
+    return cabecalho('Gestão', 'Usuários', 'Quem entra no portal e o que cada pessoa pode fazer. "Executa" faz a conferência do começo ao fim; "Só consulta" vê tudo, comenta e baixa os resultados.') +
       (nova ? `<div class="alert ok"><div><b>Senha temporária de ${esc(nova.email)}</b>Passe por um canal separado do e-mail de acesso (telefone ou mensagem). No primeiro acesso o portal pede para trocar. Ela não aparece de novo.<br><span class="senha-temp">${esc(nova.senha)}</span></div><button class="btn ghost sm" data-action="usr-ok" style="margin-left:auto">Já anotei</button></div>` : '') +
       `<div class="kcards">
         ${kcBtn('Pessoas', int(R.usuarios.length), 'com cadastro no portal', 'data-action="usr-f" data-v="todos"', uf.f === 'todos')}
@@ -1426,15 +1276,14 @@
         <td>${!x.ativo ? pill('mute', 'Desativado') : x.trocar_senha ? pill('warn', 'Aguarda 1º acesso') : pill('ok', 'Ativo')}</td><td class="small">${esc(x.ultimo_acesso || '-')}</td>
         <td class="num">${acoes(x)}</td></tr>`).join('') || '<tr><td colspan="6"><div class="empty">Ninguém neste filtro.</div></td></tr>'}
       </tbody></table></div></div>
-      <div class="duas">
+      <div>
         <div class="card"><div class="card-head"><h2>Nova pessoa</h2></div><div class="row">
           <label class="fld" style="flex:1;min-width:180px">Nome<input type="text" data-bind="usuarios.nome" value="${esc(u.nome)}"></label>
           <label class="fld" style="flex:1;min-width:200px">E-mail<input type="text" data-bind="usuarios.email" value="${esc(u.email)}" inputmode="email" autocomplete="off"></label>
           <label class="fld">Perfil<select data-bind="usuarios.papel">${opts(u.papel)}</select></label>
           <button class="btn" data-action="usr-criar">Cadastrar</button></div></div>
-        <div class="card"><div class="card-head"><h2>Aprovação</h2></div><label class="fld">Quem pode aprovar uma conferência<select data-cfg="exigirAprovadorDiferente" data-bool="1"><option value="" ${config.exigirAprovadorDiferente ? '' : 'selected'}>Qualquer pessoa que aprova, inclusive quem enviou</option><option value="1" ${config.exigirAprovadorDiferente ? 'selected' : ''}>Só outra pessoa (quem enviou não aprova)</option></select></label><p class="small muted" style="margin-top:8px">O histórico sempre registra quem enviou e quem aprovou, nos dois casos.</p></div>
       </div>` +
-      (sel ? painel('usr-dw', sel.nome, esc(sel.email), dl([['Perfil', PAPEIS[sel.papel] || sel.papel], ['Situação', !sel.ativo ? 'Desativado' : sel.trocar_senha ? 'Aguarda 1º acesso' : 'Ativo'], ['Último acesso', sel.ultimo_acesso || '-'], ['E-mail', sel.email]]), acoes(sel), 'usr-fechar') : '');
+      (sel ? painel('usr-dw', sel.nome, esc(sel.email), dl([['Perfil', PAPEIS[pf(sel.papel)] || sel.papel], ['Situação', !sel.ativo ? 'Desativado' : sel.trocar_senha ? 'Aguarda 1º acesso' : 'Ativo'], ['Último acesso', sel.ultimo_acesso || '-'], ['E-mail', sel.email]]), acoes(sel), 'usr-fechar') : '');
   }
 
   function vSenha() {
@@ -1474,7 +1323,7 @@
     overlay('Conferindo Lyceum x Integração x Razão...'); await pausa();
     try {
       s.res = FAT.conferencia.run({ integracao: s.reports.integracao.rows, mov: s.reports.movLyceum.rows, razao: s.reports.razao.rows, rotina: s.rotina, config });
-      s.decisoes = {}; s.aval = {}; s.sel = ''; s.avalFiltro = 'todos'; s.avalBusca = ''; s.fluxo = fluxoNovo(); s.valCheck = false; s.valObs = ''; s.filtro = 'todas'; s.sit = ''; s.filial = ''; s.dia = ''; s.busca = ''; s.aba = null; s.sub = null; s.selec = new Set(); s.op = '';
+      s.decisoes = {}; s.aval = {}; s.fluxo = fluxoNovo(); s.obsFim = ''; s.conta = null; s.filtro = 'todas'; s.sit = ''; s.filial = ''; s.dia = ''; s.busca = ''; s.aba = null; s.sub = null; s.selec = new Set(); s.op = '';
     } catch (e) { console.error(e); toast('Erro ao processar: ' + e.message); }
     if (R.ativo && s.res) await gravarConferencia('f1', F1_ARQS);
     overlay(null); render();
@@ -1498,13 +1347,13 @@
     overlay('Montando o resumo de tópicos...'); await pausa();
     try {
       s.res = FAT.resumo.run({ razao: s.reports.razao.rows, baseAlunos: s.reports.baseAlunos.rows, alunosLyceum: s.reports.alunosLyceum ? s.reports.alunosLyceum.rows : [], config });
-      s.unidade = s.res.unidades[0].unidade; s.bloco = 'SEMESTRES'; s.aval = {}; s.sel = ''; s.avalFiltro = 'todos'; s.avalBusca = ''; s.fluxo = fluxoNovo(); s.valCheck = false; s.valObs = ''; s.aba = null; s.sub = null;
+      s.unidade = s.res.unidades[0].unidade; s.bloco = 'SEMESTRES'; s.aval = {}; s.fluxo = fluxoNovo(); s.obsFim = ''; s.conta = null; s.aba = null; s.sub = null;
     } catch (e) { console.error(e); toast('Erro ao processar: ' + e.message); }
     if (R.ativo && s.res) await gravarConferencia('f2', F2_ARQS);
     overlay(null); render();
   }
 
-  // ---------- fluxo de aprovação ----------
+  // ---------- concluir ----------
   function resultadoTexto(fr, s) {
     if (fr === 'f1') {
       const k = s.res.kpis, dec = Object.values(s.decisoes).filter((d) => d.decisao).length;
@@ -1524,72 +1373,39 @@
     FAT.store.addHistorico({ em: agora(), frente: fr === 'f1' ? 'Conferência da Integração' : 'Resumo de Tópicos', rotina: fr === 'f1' ? s.rotina : '', competencia: s.competencia, status, por, resultado: resultadoTexto(fr, s), obs, ...extra });
   }
 
-  async function fluxoRemoto(acao, fr) {
-    const s = state[fr];
-    if (acao === 'enviar' && !s.valPor) { toast('Escolha com quem fica a aprovação.'); return; }
-    if (acao === 'devolver' && !s.valObs.trim() && !contagemAval(fr).nao) { toast('Marque os itens em desacordo ou escreva no parecer o que precisa ser ajustado.'); return; }
-    if (acao === 'aprovar') {
-      const ca = contagemAval(fr);
-      if (ca.nao) { toast(`Há ${ca.nao} item(ns) não de acordo. Use "Devolver para ajuste".`); return; }
-      if (ca.sem) { toast(`Faltam ${ca.sem} item(ns) sem aval. Marque de acordo ou não de acordo em cada um.`); return; }
-      if (!s.valCheck) { toast('Marque a confirmação de que a conferência foi revisada.'); return; }
+  async function concluir(fr) {
+    const s = state[fr], d = fr === 'f1' ? progDecisoes() : null, df = fr === 'f2' ? difsF2(s.res).length : 0;
+    const falta = d && d.faltam ? `${d.faltam} de ${d.total} pendência(s) ainda sem decisão.\n\n` : df ? `${df} unidade(s) com diferença no check.\n\n` : '';
+    if (!confirm(falta + 'Concluir a conferência? O relatório final sai agora e as decisões ficam travadas.')) return;
+    if (R.ativo) {
+      overlay('Concluindo...');
+      try {
+        if (!(await salvarPendentes())) return;
+        const r = await R.api('POST', 'acao', { id: s.id, acao: 'concluir', obs: s.obsFim });
+        aplicarConf(fr, r.conferencia); s.obsFim = ''; s.aba = null;
+        try { await R.api('POST', 'relatorios', { conferencia_id: s.id, html: gerarRelatorio(fr), nome: nomeRelatorio(fr) }); toast('Conferência concluída. Relatório final liberado.'); } catch (e) { toast('Concluída, mas o relatório não foi guardado no histórico (' + e.message + '). Use "Baixar relatório final".'); }
+      } catch (e) { toast(e.message); } finally { overlay(null); render(); window.scrollTo(0, 0); }
+      return;
     }
-    overlay('Registrando...');
-    try {
-      if (!(await salvarPendentes())) return;
-      const r = await R.api('POST', 'acao', { id: s.id, acao, obs: acao === 'enviar' ? s.envObs : s.valObs, check: !!s.valCheck, aprovador: s.valPor });
-      aplicarConf(fr, r.conferencia);
-      if (acao === 'aprovar') {
-        try { await R.api('POST', 'relatorios', { conferencia_id: s.id, html: gerarRelatorio(fr), nome: nomeRelatorio(fr) }); } catch (e) { toast('Aprovado, mas o relatório não foi guardado (' + e.message + '). Use "Baixar relatório final".'); }
-      }
-      s.envObs = ''; s.valObs = ''; s.valCheck = false;
-      if (acao === 'enviar') { s.sel = ''; s.avalBusca = ''; }
-      toast(acao === 'enviar' ? 'Enviado para aprovação de ' + s.valPor + '.' : acao === 'devolver' ? 'Devolvido para ajuste.' : 'Aprovado. Relatório final liberado.');
-    } catch (e) { toast(e.message); } finally { overlay(null); render(); }
-  }
-
-  function fluxoAcao(acao, fr) {
-    if (R.ativo) { fluxoRemoto(acao, fr); return; }
-    const s = state[fr], f = s.fluxo;
-    if (acao === 'enviar') {
-      if (!s.envPor.trim()) { toast('Informe quem está enviando.'); return; }
-      if (!s.valPor.trim()) { toast('Informe com quem fica a aprovação.'); return; }
-      f.envio = { por: s.envPor.trim(), em: agora(), obs: s.envObs.trim() };
-      f.tramite.push({ acao: f.status === 'devolvido' ? 'Reenviado para aprovação' : 'Enviado para aprovação', ...f.envio });
-      f.status = 'em_aprovacao'; s.envObs = ''; s.valObs = ''; s.valCheck = false;
-      s.sel = ''; s.avalBusca = ''; s.avalFiltro = contagemAval(fr).nao ? 'nao' : 'todos';
-      toast('Enviado para aprovação de ' + s.valPor.trim() + '.');
-    } else if (acao === 'devolver') {
-      if (!s.valPor.trim()) { toast('Informe quem está devolvendo.'); return; }
-      const cd = contagemAval(fr);
-      if (!s.valObs.trim() && !cd.nao) { toast('Marque os itens em desacordo ou escreva no parecer o que precisa ser ajustado.'); return; }
-      const itensTxt = cd.nao ? `${cd.nao} item(ns) em desacordo: ` + cd.desacordos.slice(0, 10).map((d) => d.label + (d.obs ? ' (' + d.obs + ')' : '')).join('; ') + (cd.nao > 10 ? '; e mais ' + (cd.nao - 10) : '') : '';
-      f.devolucao = { por: s.valPor.trim(), em: agora(), obs: [s.valObs.trim(), itensTxt].filter(Boolean).join(' · ') };
-      f.tramite.push({ acao: 'Devolvido para ajuste', ...f.devolucao });
-      f.status = 'devolvido';
-      registrar(fr, 'Devolvido', f.devolucao.por, f.devolucao.obs);
-      toast('Devolvido para ajuste.');
-    } else if (acao === 'aprovar') {
-      if (!s.valPor.trim()) { toast('Informe quem está aprovando.'); return; }
-      const ca = contagemAval(fr);
-      if (ca.nao) { toast(`Há ${ca.nao} item(ns) não de acordo. Use "Devolver para ajuste".`); return; }
-      if (ca.sem) { toast(`Faltam ${ca.sem} item(ns) sem aval. Marque de acordo ou não de acordo em cada um.`); return; }
-      if (!s.valCheck) { toast('Marque a confirmação de que a conferência foi revisada.'); return; }
-      f.aprovacao = { por: s.valPor.trim(), em: agora(), parecer: s.valObs.trim() };
-      f.tramite.push({ acao: 'Aprovado', por: f.aprovacao.por, em: f.aprovacao.em, obs: f.aprovacao.parecer });
-      f.status = 'aprovado';
-      const id = 'r' + Date.now();
-      FAT.store.salvarRelatorio(id, gerarRelatorio(fr));
-      registrar(fr, 'Aprovado', f.aprovacao.por, f.aprovacao.parecer, { relatorioId: id, arquivo: nomeRelatorio(fr) });
-      toast('Aprovado. Relatório final liberado.');
-    }
-    render();
+    const por = s.envPor.trim(); if (!por) { toast('Informe quem está concluindo.'); return; }
+    const f = s.fluxo, id = 'r' + Date.now();
+    f.conclusao = { por, em: agora(), obs: s.obsFim.trim() };
+    f.tramite.push({ acao: 'Concluído', ...f.conclusao }); f.status = 'aprovado'; s.obsFim = ''; s.aba = null;
+    FAT.store.salvarRelatorio(id, gerarRelatorio(fr));
+    registrar(fr, 'Concluído', por, f.conclusao.obs, { relatorioId: id, arquivo: nomeRelatorio(fr) });
+    toast('Conferência concluída. Relatório final liberado.'); render(); window.scrollTo(0, 0);
   }
 
   function baixarJSON(obj, nome) {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' }));
     a.download = nome; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
+
+  // Abre a lista de pendências já filtrada, de qualquer tela.
+  function abrirPend() {
+    if (state.rota !== 'frente1') { location.hash = '#frente1/' + (rotinaAberta() === 'Baixa' ? 'bx' : 'fat'); return; }
+    render(); document.getElementById('sec-pend')?.scrollIntoView({ block: 'start' });
   }
 
   // ======================================================== EVENTOS
@@ -1650,7 +1466,8 @@
       case 'regra-fechar': rg.ver = null; render(); break;
       case 'regra-rot': rg.rotinaFiltro = el.dataset.v; render(); break;
       case 'tipo-f': rg.tipoF = el.dataset.v; render(); break;
-      case 'f1-ver-sem-dec': f1.filtro = 'sem_dec'; f1.sit = ''; f1.filial = ''; f1.dia = ''; f1.busca = ''; irAba('f1', 'pend'); render(); document.getElementById('sec-pend')?.scrollIntoView({ block: 'start' }); break;
+      case 'f1-ver-sem-dec': f1.filtro = 'sem_dec'; f1.sit = ''; f1.filial = ''; f1.dia = ''; f1.busca = ''; irAba('f1', 'pend'); abrirPend(); break;
+      case 'f1-ir-dia': f1.filtro = 'todas'; f1.sit = ''; f1.filial = ''; f1.dia = el.dataset.d; f1.busca = ''; irAba('f1', 'pend'); abrirPend(); break;
       case 'f1-importar-tabelas': {
         if (f1.reports.tipoOperacao) config.tiposOperacao = f1.reports.tipoOperacao.rows.filter((t) => t.codigo);
         if (f1.reports.regra) {
@@ -1659,24 +1476,9 @@
         }
         salvarConfig(); toast('Parâmetros atualizados com as tabelas do arquivo.'); render(); break;
       }
-      case 'fluxo-enviar': {
-        // O envio não exige 100% das decisões: só avisa o que falta.
-        const fr = el.dataset.fr, d = fr === 'f1' ? progDecisoes() : null;
-        if (d && d.faltam && !confirm(`${d.faltam} de ${d.total} pendência(s) ainda sem decisão.\n\nEnviar para aprovação assim mesmo? A aprovadora vai ver esses itens como "Sem decisão registrada".`)) break;
-        fluxoAcao('enviar', fr); break;
-      }
-      case 'aval-todos': {
-        const fr = el.dataset.fr, s = state[fr];
-        const sem = avalVisiveis(fr).filter((i) => !(s.aval[i.key] || {}).ok);
-        sem.forEach((i) => { s.aval[i.key] = { ...(s.aval[i.key] || {}), ok: 'sim' }; agendar(fr, 'aval', i.key); });
-        toast(`${int(sem.length)} item(ns) marcados de acordo. Os não de acordo foram mantidos.`);
-        atualizaAval(fr); break;
-      }
-      case 'aval-sel': state[el.dataset.fr].sel = el.dataset.key; atualizaAval(el.dataset.fr); break;
-      case 'aval-set': marcarAval(el.dataset.fr, el.dataset.v); break;
-      case 'aval-nav': moverSel(el.dataset.fr, +el.dataset.d); break;
-      case 'aval-filtro': state[el.dataset.fr].avalFiltro = el.dataset.v; state[el.dataset.fr].sel = ''; atualizaAval(el.dataset.fr); break;
-      case 'fila-ver': { const b = document.getElementById('bloco-' + (el.dataset.v === 'minha' ? 'vez' : 'outros')); if (b) b.scrollIntoView({ behavior: 'smooth', block: 'start' }); break; }
+      case 'fluxo-concluir': concluir(el.dataset.fr); break;
+      case 'f2-conta': f2.conta = { unidade: el.dataset.u, topico: el.dataset.t, tipo: el.dataset.tipo || null, serie: el.dataset.serie === '' ? null : +el.dataset.serie, valor: +el.dataset.valor }; render(); break;
+      case 'f2-conta-fechar': f2.conta = null; render(); break;
       case 'sync': irPara(); break;
       case 'usr-ok': R.novaSenha = null; render(); break;
       case 'usr-criar': (async () => {
@@ -1694,13 +1496,11 @@
         if (v('s-nova') !== v('s-nova2')) { toast('As duas senhas novas não são iguais.'); return; }
         try { await R.api('POST', 'senha', { atual: v('s-atual'), nova: v('s-nova') }); R.me.trocar_senha = false; toast('Senha trocada.'); if (location.hash === '#inicio') irPara(); else location.hash = '#inicio'; } catch (e) { toast(e.message); }
       })(); break;
-      case 'fluxo-aprovar': fluxoAcao('aprovar', el.dataset.fr); break;
-      case 'fluxo-devolver': fluxoAcao('devolver', el.dataset.fr); break;
-      case 'fluxo-previa': FAT.relatorio.abrir(gerarRelatorio(el.dataset.fr).replace('<body>', '<body><div style="background:#fdf3e2;color:#9a5b06;text-align:center;padding:8px;font:600 13px Segoe UI,sans-serif">PRÉVIA · ainda não aprovado</div>')); break;
+      case 'fluxo-previa': FAT.relatorio.abrir(gerarRelatorio(el.dataset.fr).replace('<body>', '<body><div style="background:#fdf3e2;color:#9a5b06;text-align:center;padding:8px;font:600 13px Segoe UI,sans-serif">PRÉVIA · conferência ainda não concluída</div>')); break;
       case 'fluxo-relatorio': FAT.relatorio.baixar(gerarRelatorio(el.dataset.fr), nomeRelatorio(el.dataset.fr)); break;
       case 'fluxo-abrir': FAT.relatorio.abrir(gerarRelatorio(el.dataset.fr)); break;
       case 'hist-abrir': if (R.ativo) { abrirRemoto(el.dataset.id); break; } { const h = FAT.store.getRelatorio(el.dataset.id); if (h) FAT.relatorio.abrir(h); else toast('Esse relatório não está mais guardado neste navegador.'); break; }
-      case 'f1-export': FAT.exportar.conferencia(f1.res, { competencia: f1.competencia, validadoPor: f1.fluxo.aprovacao && f1.fluxo.aprovacao.por, validadoEm: f1.fluxo.aprovacao && f1.fluxo.aprovacao.em, observacao: f1.fluxo.aprovacao && f1.fluxo.aprovacao.parecer, aval: f1.aval, avalItens: itensAval('f1') }, f1.decisoes); break;
+      case 'f1-export': FAT.exportar.conferencia(f1.res, { competencia: f1.competencia, validadoPor: fimDe(f1.fluxo).por, validadoEm: fimDe(f1.fluxo).em, observacao: fimDe(f1.fluxo).obs || fimDe(f1.fluxo).parecer, aval: f1.aval, avalItens: itensAval('f1') }, f1.decisoes); break;
       case 'f1-export-rep': FAT.exportar.reprocessamento(f1.res, { competencia: f1.competencia }); break;
       case 'f2-usar-razao': f2.reports.razao = f1.reports.razao; render(); break;
       case 'f2-processar': processarF2(); break;
@@ -1709,7 +1509,7 @@
       case 'sub': { const fr = el.dataset.fr; irAba(fr, abaAtual(fr), el.dataset.v); render(); break; }
       case 'f2-colunas': f2.colunas = el.dataset.v; render(); break;
       case 'f2-bloco': f2.bloco = el.dataset.v; render(); break;
-      case 'f2-export': FAT.exportar.resumo(FAT.resumo.completar(f2.res), { competencia: f2.competencia, validadoPor: f2.fluxo.aprovacao && f2.fluxo.aprovacao.por, validadoEm: f2.fluxo.aprovacao && f2.fluxo.aprovacao.em, aval: f2.aval, avalItens: itensAval('f2') }); break;
+      case 'f2-export': FAT.exportar.resumo(FAT.resumo.completar(f2.res), { competencia: f2.competencia, validadoPor: fimDe(f2.fluxo).por, validadoEm: fimDe(f2.fluxo).em, aval: f2.aval, avalItens: itensAval('f2') }); break;
       case 'cfg-aba': rg.aba = el.dataset.v; rg.edit = null; history.replaceState(null, '', '#regras/' + rg.aba); render(); break;
       case 'cfg-exportar': baixarJSON(config, 'parametros-portal-fat.json'); break;
       case 'cfg-importar': $json.value = ''; $json.click(); break;
@@ -1766,26 +1566,15 @@
         rg.aj = { ra: '', doc: '', conta: '', valor: '', tipo: '', serie: '', motivo: '' }; rg.ajFiltro = 'ativo';
         salvarConfig(); toast('Ajuste salvo. Vale na próxima vez que o resumo for processado.'); render(); break;
       }
-      case 'hist-export': { const h = historico(); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(h), 'Histórico'); XLSX.writeFile(wb, 'historico-aprovacoes-portal-fat.xlsx'); break; }
-      case 'hist-limpar': if (confirm('Apagar todo o histórico de aprovações e os relatórios guardados neste navegador?')) { FAT.store.limparHistorico(); FAT.store.limparRelatorios(); render(); } break;
+      case 'hist-export': { const h = historico(); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(h), 'Histórico'); XLSX.writeFile(wb, 'historico-portal-fat.xlsx'); break; }
+      case 'hist-limpar': if (confirm('Apagar todo o histórico e os relatórios guardados neste navegador?')) { FAT.store.limparHistorico(); FAT.store.limparRelatorios(); render(); } break;
     }
   });
 
-  // Atalhos do painel de aval: A de acordo, N não de acordo, setas para navegar.
+  // Esc fecha o painel lateral.
   document.addEventListener('keydown', (ev) => {
-    if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
-    if (ev.key === 'Escape') { const x = document.querySelector('.drawer .dw-x'); if (x && !(ev.target.closest && ev.target.closest('input, textarea, select'))) { x.click(); return; } }
-    const fr = state.rota === 'frente1' ? 'f1' : state.rota === 'frente2' ? 'f2' : null;
-    if (!fr || state[fr].fluxo.status !== 'em_aprovacao' || !podeAprovar(state[fr])) return;
-    const ws = document.getElementById('avalws-' + fr); if (!ws) return;
-    const t = ev.target;
-    if (t.closest && t.closest('input, textarea, select')) { if (ev.key === 'Escape') t.blur(); return; }
-    const r = ws.getBoundingClientRect(); if (r.bottom < 80 || r.top > innerHeight - 80) return;
-    const k = ev.key.toLowerCase();
-    if (k === 'a') { ev.preventDefault(); marcarAval(fr, 'sim'); }
-    else if (k === 'n') { ev.preventDefault(); marcarAval(fr, 'nao'); }
-    else if (k === 'arrowdown' || k === 'j') { ev.preventDefault(); moverSel(fr, 1); }
-    else if (k === 'arrowup' || k === 'k') { ev.preventDefault(); moverSel(fr, -1); }
+    if (ev.key !== 'Escape' || (ev.target.closest && ev.target.closest('input, textarea, select'))) return;
+    const x = document.querySelector('.drawer .dw-x'); if (x) x.click();
   });
 
   $main.addEventListener('keydown', (ev) => {
@@ -1830,8 +1619,6 @@
       clearTimeout(el._t);
       el._t = setTimeout(() => { const pos = el.selectionStart; render(); const n = document.querySelector(`[data-bind="${el.dataset.bind}"]`); if (n) { n.focus(); n.setSelectionRange(pos, pos); } }, 250);
     } else if (el.dataset.bind && el.type === 'text') aplicarBind(el);
-    if (el.dataset.avalbusca) { const fr = el.dataset.avalbusca; state[fr].avalBusca = el.value; clearTimeout(state[fr]._tb); state[fr]._tb = setTimeout(() => atualizaAval(fr), 200); }
-    if (el.dataset.avalobs) { const [fr, k] = el.dataset.avalobs.split(/\|(.*)/s); const a = state[fr].aval[k] || (state[fr].aval[k] = {}); a.obs = el.value; agendar(fr, 'aval', k); }
     if (el.dataset.obs) { const d = state.f1.decisoes[el.dataset.obs] || (state.f1.decisoes[el.dataset.obs] = {}); d.obs = el.value; agendar('f1', 'decisoes', el.dataset.obs); document.querySelectorAll(`[data-obs="${CSS.escape(el.dataset.obs)}"]`).forEach((x) => { if (x !== el) x.value = el.value; }); }
   });
   $main.addEventListener('change', (ev) => {
@@ -1841,13 +1628,6 @@
       if (frc && state[frc].res && state[frc].competencia !== el.value && !novaConferencia(frc)) { el.value = state[frc].competencia; return; }
       aplicarBind(el);
       if (el.tagName === 'SELECT' || el.dataset.bind.endsWith('competencia')) render();
-    }
-    if (el.dataset.aval) {
-      const [fr, k] = el.dataset.aval.split(/\|(.*)/s);
-      const a = state[fr].aval[k] || (state[fr].aval[k] = {}); a.ok = el.value;
-      const tr = el.closest('tr'); if (tr) { tr.classList.remove('aval-sim', 'aval-nao'); if (el.value) tr.classList.add('aval-' + el.value); }
-      const box = document.getElementById('aval-resumo-' + fr); if (box) box.innerHTML = resumoAvalHTML(fr);
-      atualizaAndamento(fr);
     }
     if (el.dataset.dec) {
       const d = state.f1.decisoes[el.dataset.dec] || (state.f1.decisoes[el.dataset.dec] = {}); d.decisao = el.value; agendar('f1', 'decisoes', el.dataset.dec);

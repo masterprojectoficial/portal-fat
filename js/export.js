@@ -17,11 +17,10 @@
     return ws;
   }
 
-  // Aba com o aval da aprovadora, item a item
+  // Aba com o aval item a item, só nas conferências de antes da versão 2.2, quando havia aprovação
   function abaAval(wb, meta) {
-    const itens = meta.avalItens || [];
-    if (!itens.length) return;
-    const av = meta.aval || {};
+    const itens = meta.avalItens || [], av = meta.aval || {};
+    if (!itens.length || !Object.values(av).some((a) => a && a.ok)) return;
     root.XLSX.utils.book_append_sheet(wb, sheet(itens, [
       { titulo: 'Item', v: 'label', largura: 60 },
       { titulo: 'Aval da aprovadora', v: (i) => ({ sim: 'De acordo', nao: 'Não de acordo' })[(av[i.key] || {}).ok] || 'Sem aval', largura: 20 },
@@ -37,7 +36,7 @@
     const k = res.kpis;
     XLSX.utils.book_append_sheet(wb, aoaSheet([
       ['Conferência da Integração - ' + res.rotina], [],
-      ['Competência', meta.competencia], ['Validado por', meta.validadoPor || '(não validado)'], ['Validado em', meta.validadoEm || ''], ['Observação', meta.observacao || ''], [],
+      ['Competência', meta.competencia], ['Concluído por', meta.validadoPor || '(em conferência)'], ['Concluído em', meta.validadoEm || ''], ['Observação', meta.observacao || ''], [],
       ['Operações no escopo (Lyceum)', k.total, k.valorTotal],
       ['Contabilizadas', k.contabilizado, k.valor_contabilizado],
       ['Justificadas por regra', k.justificado, k.valor_justificado],
@@ -90,7 +89,7 @@
     const tp = res.topicos;
     const cab = ['Unidade', 'Qtd alunos', 'Ticket médio', 'Ticket médio líquido', ...tp];
     const linhas = [...res.consolidado, res.totalGeral].map((c) => [c.unidade, c.qtd, c.ticket, c.ticketLiquido, ...tp.map((t) => c[t])]);
-    XLSX.utils.book_append_sheet(wb, aoaSheet([['Resumo de Tópicos - ' + meta.competencia], ['Validado por', meta.validadoPor || '(não validado)', 'em', meta.validadoEm || ''], [], cab, ...linhas], [22, 12, 14, 16, ...tp.map(() => 16)]), 'Consolidado');
+    XLSX.utils.book_append_sheet(wb, aoaSheet([['Resumo de Tópicos - ' + meta.competencia], ['Concluído por', meta.validadoPor || '(em conferência)', 'em', meta.validadoEm || ''], [], cab, ...linhas], [22, 12, 14, 16, ...tp.map(() => 16)]), 'Consolidado');
     XLSX.utils.book_append_sheet(wb, sheet(res.unidades, [
       { titulo: 'Unidade', v: 'unidade', largura: 22 }, { titulo: 'Faturamento resumo', v: (u) => u.check.faturamentoResumo, largura: 18 },
       { titulo: 'Faturamento razão', v: (u) => u.check.faturamentoRazao, largura: 18 }, { titulo: 'Diferença', v: (u) => u.check.difFaturamento },
@@ -112,8 +111,14 @@
       aoa.push(['Conferência', rs.dif.alunos, '', rs.dif.receitaBruta, '', rs.dif.receitaLiquida]);
       XLSX.utils.book_append_sheet(wb, aoaSheet(aoa, [16, 12, 14, ...tp.map(() => 16)]), u.unidade.slice(0, 31));
     });
-    const ex = res.excecoes;
-    if (ex.semAluno.length) XLSX.utils.book_append_sheet(wb, sheet(ex.semAluno, [{ titulo: 'Unidade', v: 'unidade' }, { titulo: 'Conta', v: 'conta' }, { titulo: 'Tópico', v: 'topico', largura: 26 }, { titulo: 'RA', v: 'ra' }, { titulo: 'Data', v: (r) => dataBR(r.data) }, { titulo: 'Histórico', v: 'historico', largura: 40 }, { titulo: 'Movimento', v: 'movimento' }]), 'Sem aluno');
+    if (res.composicao) {
+      const linhas = [];
+      Object.entries(res.composicao).forEach(([un, l]) => l.forEach(([t, s, conta, v, q]) => linhas.push({ un, topico: res.contasUsadas[conta], conta, t, s, v, q })));
+      XLSX.utils.book_append_sheet(wb, sheet(linhas, [{ titulo: 'Unidade', v: 'un', largura: 22 }, { titulo: 'Tópico', v: 'topico', largura: 28 }, { titulo: 'Conta contábil', v: 'conta', largura: 16 }, { titulo: 'Tipo de aluno', v: 't' }, { titulo: 'Semestre', v: 's' }, { titulo: 'Lançamentos', v: 'q' }, { titulo: 'Valor', v: 'v', largura: 16 }]), 'Contas por valor');
+    }
+    const ex = res.excecoes, sp = FAT.resumo.separarSemAluno(ex.semAluno), zer = new Set(sp.zerados.map((g) => g.unidade + '|' + g.ra));
+    const leitura = (r) => (r.topico === FAT.resumo.T.TXMAT ? 'Taxa de matrícula / vestibular' : zer.has(r.unidade + '|' + r.ra) ? 'Zera por RA' : 'Pendente');
+    if (ex.semAluno.length) XLSX.utils.book_append_sheet(wb, sheet(ex.semAluno, [{ titulo: 'Leitura do portal', v: leitura, largura: 28 }, { titulo: 'Unidade', v: 'unidade' }, { titulo: 'Conta', v: 'conta' }, { titulo: 'Tópico', v: 'topico', largura: 26 }, { titulo: 'RA', v: 'ra' }, { titulo: 'Data', v: (r) => dataBR(r.data) }, { titulo: 'Histórico', v: 'historico', largura: 40 }, { titulo: 'Movimento', v: 'movimento' }]), 'Sem aluno');
     if (ex.foraUnidade.length) XLSX.utils.book_append_sheet(wb, sheet(ex.foraUnidade, [{ titulo: 'Filial', v: 'filial' }, { titulo: 'C. Custo', v: 'cc' }, { titulo: 'Conta', v: 'conta' }, { titulo: 'Tópico', v: 'topico', largura: 26 }, { titulo: 'RA', v: 'ra' }, { titulo: 'Data', v: (r) => dataBR(r.data) }, { titulo: 'Histórico', v: 'historico', largura: 40 }, { titulo: 'Movimento', v: 'movimento' }]), 'Fora das unidades');
     if (ex.contasSemTopico.length) XLSX.utils.book_append_sheet(wb, sheet(ex.contasSemTopico, [{ titulo: 'Conta', v: 'conta', largura: 16 }, { titulo: 'Lançamentos', v: 'qtd' }, { titulo: 'Movimento', v: 'movimento' }]), 'Contas sem tópico');
     abaAval(wb, meta);

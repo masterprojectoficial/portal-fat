@@ -1,4 +1,4 @@
-/* Relatório final (HTML autocontido) gerado depois da aprovação. Abre em qualquer navegador e imprime em PDF. */
+/* Relatório final (HTML autocontido) gerado quando a conferência é concluída. Abre em qualquer navegador e imprime em PDF. */
 (function (root) {
   const FAT = (root.FAT = root.FAT || {});
 
@@ -64,10 +64,16 @@
 <main class="wrap">${corpo}<footer>Gerado pelo Portal FAT · Master Project para Clariens · Contabilidade e Controladoria</footer></main></body></html>`;
   }
 
-  // Bloco de aprovação + trâmite (envio, devoluções, aprovação)
+  // Quem concluiu + trâmite. As conferências de antes da versão 2.2 têm aprovação e mostram o carimbo antigo.
   function blocoAprovacao(fluxo) {
-    const ap = fluxo.aprovacao || {};
+    const ap = fluxo.aprovacao || {}, cc = fluxo.conclusao;
     const tram = (fluxo.tramite || []).map((t) => `<li><b>${esc(t.acao)}</b> por ${esc(t.por)} em ${esc(t.em)}${t.obs ? ` · <span class="muted">${esc(t.obs)}</span>` : ''}</li>`).join('');
+    const tramite = tram ? `<div class="card"><h2>Trâmite</h2><ul class="tl">${tram}</ul></div>` : '';
+    if (cc || !fluxo.aprovacao) return `<div class="card stamp"${cc ? '' : ' style="border-left-color:var(--warn)"'}>
+      <div><div class="l">Situação</div><div class="v"><span class="badge ${cc ? 'ok' : 'warn'}">${cc ? 'Concluída' : 'Em conferência'}</span></div></div>
+      ${cc ? `<div><div class="l">Concluída por</div><div class="v">${esc(cc.por)}</div></div><div><div class="l">Concluída em</div><div class="v">${esc(cc.em)}</div></div>
+      <div style="grid-column:1/-1"><div class="l">Observação</div><div>${esc(cc.obs || 'Sem observações.')}</div></div>` : ''}
+    </div>${tramite}`;
     return `<div class="card stamp">
       <div><div class="l">Situação</div><div class="v"><span class="badge ok">Aprovado</span></div></div>
       <div><div class="l">Aprovado por</div><div class="v">${esc(ap.por)}</div></div>
@@ -75,14 +81,17 @@
       <div><div class="l">Enviado por</div><div class="v">${esc((fluxo.envio || {}).por || '-')}</div></div>
       <div style="grid-column:1/-1"><div class="l">Parecer da aprovação</div><div>${esc(ap.parecer || 'Sem observações.')}</div></div>
     </div>
-    ${tram ? `<div class="card"><h2>Trâmite</h2><ul class="tl">${tram}</ul></div>` : ''}`;
+    ${tramite}`;
   }
 
+  const temAval = (ctx) => Object.values(ctx.aval || {}).some((a) => a && a.ok);
+  const avalTh = (ctx) => (temAval(ctx) ? '<th>Aval</th><th>Obs. da aprovadora</th>' : '');
+  const avalTd = (ctx, key) => (temAval(ctx) ? `<td>${avalTxt(ctx, key)}</td><td>${avalObs(ctx, key)}</td>` : '');
   const avalTxt = (ctx, key) => { const a = (ctx.aval || {})[key] || {}; return a.ok === 'sim' ? '<span class="badge ok">De acordo</span>' : a.ok === 'nao' ? '<span class="badge bad">Não de acordo</span>' : '-'; };
   const avalObs = (ctx, key) => esc(((ctx.aval || {})[key] || {}).obs || '');
   function blocoAval(ctx) {
     const itens = ctx.avalItens || [];
-    if (!itens.length) return '';
+    if (!itens.length || !temAval(ctx)) return '';
     let sim = 0, nao = 0; const obs = [];
     itens.forEach((i) => { const a = (ctx.aval || {})[i.key] || {}; if (a.ok === 'sim') sim++; if (a.ok === 'nao') nao++; if (a.obs) obs.push(`<li><b>${esc(i.label)}</b> · ${a.ok === 'nao' ? 'não de acordo' : 'de acordo'} · ${esc(a.obs)}</li>`); });
     return `<div class="card"><h2>Aval da aprovadora, item a item</h2><p><span class="badge ok">${int(sim)} de acordo</span> <span class="badge ${nao ? 'bad' : 'ok'}">${int(nao)} não de acordo</span> <span class="muted small">de ${int(itens.length)} itens avaliados</span></p>${obs.length ? `<h2 style="font-size:14px;margin-top:12px">Observações da aprovadora</h2><ul class="tl">${obs.join('')}</ul>` : '<p class="muted small">Sem observações nos itens.</p>'}</div>`;
@@ -120,11 +129,11 @@
 
     if (res.porTipo.length) c += `<div class="card"><h2>Pendências por tipo de operação</h2><div class="tw"><table><thead><tr><th>Situação</th><th>Tipo</th><th class="n">Qtd</th><th class="n">Valor</th></tr></thead><tbody>${res.porTipo.map((g) => `<tr><td>${esc(S[g.status])}</td><td>${esc(g.tipoOp)} · ${esc(g.nome)}</td><td class="n">${int(g.qtd)}</td><td class="n">${brl(g.valor)}</td></tr>`).join('')}</tbody></table></div></div>`;
 
-    if (res.pendencias.length) c += `<div class="card"><h2>Pendências com decisão (${int(res.pendencias.length)})</h2><div class="tw"><table><thead><tr><th>Situação</th><th>Unidade</th><th>Dia</th><th>ID operação</th><th>Tipo</th><th class="n">Valor</th><th>Decisão</th><th>Observação</th><th>Aval</th><th>Obs. da aprovadora</th></tr></thead><tbody>${res.pendencias.map((p) => { const d = dec[p.idOp] || {}; return `<tr><td>${esc(S[p.status])}</td><td>${esc(p.filial)}</td><td>${esc(dataBR(p.dia))}</td><td>${esc(p.idOp)}</td><td>${esc(p.tipoOp)} · ${esc(p.nomeTipoOp)}</td><td class="n">${brl(p.valor)}</td><td>${esc(d.decisao || '-')}</td><td>${esc(d.obs || '')}</td><td>${avalTxt(ctx, 'p:' + p.idOp)}</td><td>${avalObs(ctx, 'p:' + p.idOp)}</td></tr>`; }).join('')}</tbody></table></div></div>`;
+    if (res.pendencias.length) c += `<div class="card"><h2>Pendências com decisão (${int(res.pendencias.length)})</h2><div class="tw"><table><thead><tr><th>Situação</th><th>Unidade</th><th>Dia</th><th>ID operação</th><th>Tipo</th><th class="n">Valor</th><th>Decisão</th><th>Observação</th>${avalTh(ctx)}</tr></thead><tbody>${res.pendencias.map((p) => { const d = dec[p.idOp] || {}; return `<tr><td>${esc(S[p.status])}</td><td>${esc(p.filial)}</td><td>${esc(dataBR(p.dia))}</td><td>${esc(p.idOp)}</td><td>${esc(p.tipoOp)} · ${esc(p.nomeTipoOp)}</td><td class="n">${brl(p.valor)}</td><td>${esc(d.decisao || '-')}</td><td>${esc(d.obs || '')}</td>${avalTd(ctx, 'p:' + p.idOp)}</tr>`; }).join('')}</tbody></table></div></div>`;
 
     const just = new Map();
     res.justificados.forEach((j) => { const g = just.get(j.tipoOp) || { tipo: j.tipoOp, nome: j.nomeTipoOp, analise: j.regraAnalise, qtd: 0, valor: 0 }; g.qtd++; g.valor += j.valor; just.set(j.tipoOp, g); });
-    if (just.size) c += `<div class="card"><h2>Justificadas automaticamente</h2><div class="tw"><table><thead><tr><th>Tipo</th><th>Operação</th><th class="n">Qtd</th><th class="n">Valor</th><th>Regra aplicada</th><th>Aval</th><th>Obs. da aprovadora</th></tr></thead><tbody>${[...just.values()].sort((a, b) => b.qtd - a.qtd).map((g) => `<tr><td>${esc(g.tipo)}</td><td>${esc(g.nome)}</td><td class="n">${int(g.qtd)}</td><td class="n">${brl(g.valor)}</td><td>${esc(g.analise)}</td><td>${avalTxt(ctx, 'j:' + g.tipo)}</td><td>${avalObs(ctx, 'j:' + g.tipo)}</td></tr>`).join('')}</tbody></table></div></div>`;
+    if (just.size) c += `<div class="card"><h2>Justificadas automaticamente</h2><div class="tw"><table><thead><tr><th>Tipo</th><th>Operação</th><th class="n">Qtd</th><th class="n">Valor</th><th>Regra aplicada</th>${avalTh(ctx)}</tr></thead><tbody>${[...just.values()].sort((a, b) => b.qtd - a.qtd).map((g) => `<tr><td>${esc(g.tipo)}</td><td>${esc(g.nome)}</td><td class="n">${int(g.qtd)}</td><td class="n">${brl(g.valor)}</td><td>${esc(g.analise)}</td>${avalTd(ctx, 'j:' + g.tipo)}</tr>`).join('')}</tbody></table></div></div>`;
 
     if (res.semRegra.length) c += `<div class="card"><h2>Tipos de operação sem regra (pré-análise)</h2><div class="tw"><table><thead><tr><th>Tipo</th><th>Nome</th><th class="n">Qtd</th><th class="n">Valor</th></tr></thead><tbody>${res.semRegra.map((x) => `<tr><td>${esc(x.tipoOp)}</td><td>${esc(x.nome)}</td><td class="n">${int(x.qtd)}</td><td class="n">${brl(x.valor)}</td></tr>`).join('')}</tbody></table></div></div>`;
 
@@ -144,7 +153,7 @@
       ${kpi('Check razão x resumo', difs.length ? int(difs.length) + ' unidade(s)' : 'Fechado', difs.length ? difs.map((u) => esc(u.unidade)).join(', ') : 'faturamento e alunos batem', difs.length ? 'bad' : 'ok')}
     </div>`;
     c += `<div class="card"><h2>Faturamento por unidade</h2>${barras(res.consolidado.map((u) => ({ l: u.unidade, v: u[T.FAT] })), (v) => brl(Math.abs(v)))}</div>`;
-    c += `<div class="card"><h2>Consolidado</h2><div class="tw"><table><thead><tr><th>Unidade</th><th>Aval</th><th>Obs. da aprovadora</th><th class="n">Qtd alunos</th><th class="n">Ticket médio</th><th class="n">Ticket médio líquido</th>${tp.map((t) => `<th class="n">${esc(t)}</th>`).join('')}</tr></thead><tbody>${[...res.consolidado, tg].map((u, i, a) => `<tr class="${i === a.length - 1 ? 'tot' : ''}"><td>${esc(u.unidade)}</td>${i === a.length - 1 ? '<td></td><td></td>' : `<td>${avalTxt(ctx, 'u:' + u.unidade)}</td><td>${avalObs(ctx, 'u:' + u.unidade)}</td>`}<td class="n">${int(u.qtd)}</td><td class="n">${n2(u.ticket)}</td><td class="n">${n2(u.ticketLiquido)}</td>${tp.map((t) => `<td class="n">${n2(u[t])}</td>`).join('')}</tr>`).join('')}</tbody></table></div><p class="small muted">Valores com o sinal do razão: receita negativa, deduções positivas.</p></div>`;
+    c += `<div class="card"><h2>Consolidado</h2><div class="tw"><table><thead><tr><th>Unidade</th>${avalTh(ctx)}<th class="n">Qtd alunos</th><th class="n">Ticket médio</th><th class="n">Ticket médio líquido</th>${tp.map((t) => `<th class="n">${esc(t)}</th>`).join('')}</tr></thead><tbody>${[...res.consolidado, tg].map((u, i, a) => `<tr class="${i === a.length - 1 ? 'tot' : ''}"><td>${esc(u.unidade)}</td>${i === a.length - 1 ? (temAval(ctx) ? '<td></td><td></td>' : '') : avalTd(ctx, 'u:' + u.unidade)}<td class="n">${int(u.qtd)}</td><td class="n">${n2(u.ticket)}</td><td class="n">${n2(u.ticketLiquido)}</td>${tp.map((t) => `<td class="n">${n2(u[t])}</td>`).join('')}</tr>`).join('')}</tbody></table></div><p class="small muted">Valores com o sinal do razão: receita negativa, deduções positivas.</p></div>`;
     c += `<div class="card"><h2>Check razão e BI</h2><div class="tw"><table><thead><tr><th>Unidade</th><th class="n">Faturamento resumo</th><th class="n">Faturamento razão</th><th class="n">Diferença</th><th class="n">Alunos resumo</th><th class="n">Alunos BI</th><th class="n">Diferença</th></tr></thead><tbody>${res.unidades.map((u) => { const k = u.check; return `<tr><td>${esc(u.unidade)}</td><td class="n">${n2(k.faturamentoResumo)}</td><td class="n">${n2(k.faturamentoRazao)}</td><td class="n" style="color:${Math.abs(k.difFaturamento) > 0.05 ? 'var(--bad)' : 'var(--ok)'}">${n2(k.difFaturamento)}</td><td class="n">${int(k.alunosResumo)}</td><td class="n">${int(k.alunosBI)}</td><td class="n" style="color:${k.difAlunos ? 'var(--bad)' : 'var(--ok)'}">${int(k.difAlunos)}</td></tr>`; }).join('')}</tbody></table></div></div>`;
 
     res.unidades.forEach((u) => {
@@ -162,9 +171,10 @@
 
     const re = res.realocacoes || [], aj = res.ajustesAplicados || [];
     c += `<div class="card"><h2>Regras de semestre aplicadas</h2>${!re.length && !aj.length ? '<p class="small muted">Nenhuma regra de semestre foi aplicada.</p>' : ''}${re.length ? `<p class="small"><b>Semestre sem aluno → próximo semestre com aluno:</b> ${re.length} realocação(ões)</p><div class="tw"><table><thead><tr><th>Unidade</th><th>Tipo</th><th>De</th><th>Para</th><th class="n">Faturamento</th><th class="n">Total</th></tr></thead><tbody>${re.map((x) => `<tr><td>${esc(x.unidade)}</td><td>${esc(x.tipo)}</td><td>${esc(x.de)}º</td><td>${esc(x.para)}º</td><td class="n">${n2(x.faturamento)}</td><td class="n">${n2(x.valor)}</td></tr>`).join('')}</tbody></table></div>` : ''}${aj.length ? `<p class="small" style="margin-top:10px"><b>Ajustes manuais:</b> ${aj.length} lançamento(s)</p><div class="tw"><table><thead><tr><th>Unidade</th><th>RA</th><th>Tópico</th><th>De</th><th>Para</th><th class="n">Valor</th><th>Motivo</th></tr></thead><tbody>${aj.map((x) => `<tr><td>${esc(x.unidade)}</td><td>${esc(x.ra)}</td><td>${esc(x.topico)}</td><td>${esc(x.deTipo)} ${esc(x.deSerie)}º</td><td>${esc(x.paraTipo)} ${esc(x.paraSerie)}º</td><td class="n">${n2(x.movimento)}</td><td>${esc(x.motivo)}</td></tr>`).join('')}</tbody></table></div>` : ''}</div>`;
-    const ex = res.excecoes;
+    const ex = res.excecoes, sp = FAT.resumo.separarSemAluno(ex.semAluno);
     c += `<div class="card"><h2>Exceções</h2><ul class="tl">
-      <li>Lançamentos sem aluno classificado: <b>${int(ex.semAluno.length)}</b>${ex.semAluno.length ? ` · ${brl(ex.semAluno.reduce((s, x) => s + x.movimento, 0))}` : ''}</li>
+      <li>Lançamentos sem aluno que precisam de análise: <b>${int(sp.pendentes.length)}</b>${sp.pendentes.length ? ` · ${brl(sp.valorPendentes)}` : ''}</li>
+      <li>Já explicados: <b>${int(sp.qtdVestibular)}</b> de taxa de matrícula / vestibular (${brl(sp.valorVestibular)}) e <b>${int(sp.qtdZerados)}</b> que zeram por RA (${int(sp.zerados.length)} alunos)</li>
       <li>Lançamentos fora das unidades do resumo: <b>${int(ex.foraUnidade.length)}</b></li>
       <li>Contas de receita sem tópico (não entram no resumo): <b>${int(ex.contasSemTopico.length)}</b>${ex.contasSemTopico.length ? ' · ' + ex.contasSemTopico.slice(0, 12).map((x) => esc(x.conta)).join(', ') + (ex.contasSemTopico.length > 12 ? '...' : '') : ''}</li>
     </ul></div>`;
