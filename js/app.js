@@ -338,7 +338,7 @@
   };
   function tile(l, v, sub, ico, cls = '', alvo = '') {
     const tag = !alvo ? 'div' : /^href/.test(alvo) ? 'a' : 'button';
-    return `<${tag} class="tile ${cls}" ${tag === 'button' ? 'type="button" ' : ''}${alvo}><span class="tile-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">${ICO[ico] || ''}</svg></span><span class="tile-tx"><span class="l">${esc(l)}</span><span class="v">${v}</span>${sub ? `<span class="s">${sub}</span>` : ''}</span></${tag}>`;
+    return `<${tag} class="tile ${cls}" ${tag === 'button' ? 'type="button" ' : ''}${alvo}><span class="tile-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">${ICO[ico] || ''}</svg></span><span class="tile-tx"><span class="l">${esc(l)}</span><span class="v" style="--n:${String(v).length}">${v}</span>${sub ? `<span class="s">${sub}</span>` : ''}</span></${tag}>`;
   }
   // Rosca das decisões da Frente 1. A cor é sempre a da decisão; "Sem decisão" fica cinza.
   const COR_DEC = { 'Reprocessar': '#1f6fae', 'Justificar': '#d28027', 'Criar regra': '#7a5ea8', 'Abrir chamado': '#0b9484' };

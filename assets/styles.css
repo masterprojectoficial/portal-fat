@@ -901,9 +901,9 @@ button.tile:focus-visible, a.tile:focus-visible { outline: 3px solid var(--navy)
 .tile-ic { flex: none; width: 46px; height: 46px; border-radius: 14px; display: inline-flex; align-items: center; justify-content: center; background: rgba(255, 255, 255, .16); }
 .tile.t1 .tile-ic { background: rgba(35, 19, 3, .12); }
 .tile-ic svg { width: 24px; height: 24px; }
-.tile-tx { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
+.tile-tx { display: flex; flex-direction: column; flex: 1; min-width: 0; gap: 1px; container-type: inline-size; }
 .tile .l { font-size: 12.5px; font-weight: 600; }
-.tile .v { font: 600 25px/1.2 var(--mono); letter-spacing: -.02em; overflow-wrap: anywhere; }
+.tile .v { font: 600 25px/1.2 var(--mono); font-size: min(25px, calc(100cqi / (var(--n, 8) * .6))); letter-spacing: -.02em; white-space: nowrap; }
 .tile .s { font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
 
 /* Grade de 12 colunas */
@@ -972,6 +972,6 @@ button.tile:focus-visible, a.tile:focus-visible { outline: 3px solid var(--navy)
 /* Frente 3 */
 .tb-cc td, .tb-cc th { padding-left: 6px; padding-right: 6px; }
 .tb-cc input[type=text], .tb-cc select { padding-left: 8px; padding-right: 8px; }
-.tile.tval .v { font-size: 20px; white-space: nowrap; }
+
 .alert.fina { padding-top: 9px; padding-bottom: 9px; }
 .alert.fina b { display: inline; }
