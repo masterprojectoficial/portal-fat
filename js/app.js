@@ -40,15 +40,18 @@
   const STATUS_FLUXO = { rascunho: ['info', 'Em conferência'], em_aprovacao: ['warn', 'Aguardando aprovação'], devolvido: ['bad', 'Devolvido para ajuste'], aprovado: ['ok', 'Aprovado'] };
   const pillFluxo = (s) => (s.res ? pill(STATUS_FLUXO[s.fluxo.status][0], STATUS_FLUXO[s.fluxo.status][1] + (s.fluxo.status === 'aprovado' ? ' por ' + s.fluxo.aprovacao.por : '')) : '');
 
+  function lerPref(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+  function gravarPref(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* navegador sem armazenamento */ } }
   const state = {
     rota: 'inicio',
-    f1: { rotina: 'Faturamento', competencia: mesAnterior(), reports: {}, res: null, filtro: 'todas', filial: '', dia: '', busca: '', decisoes: {}, aval: {}, fluxo: fluxoNovo(), envPor: 'Master Project', envObs: '', valPor: 'Raquel', valObs: '', valCheck: false, sel: '', avalFiltro: 'todos', avalBusca: '', selec: new Set(), op: '', loteDec: '', loteObs: '' },
+    f1: { rotina: 'Faturamento', competencia: mesAnterior(), reports: {}, res: null, filtro: 'todas', sit: '', filial: '', dia: '', busca: '', pedido: null, decisoes: {}, aval: {}, fluxo: fluxoNovo(), envPor: 'Master Project', envObs: '', valPor: 'Raquel', valObs: '', valCheck: false, sel: '', avalFiltro: 'todos', avalBusca: '', selec: new Set(), op: '', loteDec: '', loteObs: '' },
     f2: { competencia: mesAnterior(), reports: {}, res: null, unidade: '', bloco: 'SEMESTRES', aval: {}, fluxo: fluxoNovo(), envPor: 'Master Project', envObs: '', valPor: 'Raquel', valObs: '', valCheck: false, sel: '', avalFiltro: 'todos', avalBusca: '' },
     regras: { aba: 'regras', busca: '', rbusca: '', tipoF: '', ver: null, novaBase: null, edit: null, ajFiltro: 'revisar', aj: { ra: '', doc: '', conta: '', valor: '', tipo: '', serie: '', motivo: '' } },
     uploadAlvo: 'f1',
     usuarios: { nome: '', email: '', papel: 'ambos' },
     filaVer: 'minha',
     f3aba: 'visao',
+    dens: lerPref('fat.dens') === 'comp' ? 'comp' : 'conf',
     hist: { f: 'todos', frente: '', busca: '', ver: null },
     usrFiltro: { f: 'todos', papel: '', busca: '', ver: '' },
   };
@@ -123,7 +126,7 @@
     if (c.aprovador_previsto) s.valPor = c.aprovador_previsto;
     if (!mesma) {
       s.sel = ''; s.avalBusca = ''; s.avalFiltro = c.status === 'em_aprovacao' && contagemAval(fr).nao ? 'nao' : 'todos';
-      if (fr === 'f1') { s.filtro = 'todas'; s.filial = ''; s.dia = ''; s.busca = ''; s.selec = new Set(); s.op = ''; }
+      if (fr === 'f1') { s.filtro = 'todas'; s.sit = ''; s.filial = ''; s.dia = ''; s.busca = ''; s.selec = new Set(); s.op = ''; }
       if (fr === 'f2' && s.res && s.res.unidades && s.res.unidades[0]) { s.unidade = s.res.unidades[0].unidade; s.bloco = 'SEMESTRES'; }
     }
     Object.entries(c.arquivos || {}).forEach(([t, m]) => { if (!s.reports[t] || !s.reports[t].rows) s.reports[t] = m; });
@@ -151,7 +154,7 @@
     const box = document.getElementById('userbox'); if (!box) return;
     const PAP = { admin: 'administradora', executora: 'executora', aprovadora: 'aprovadora', ambos: 'executa e aprova' };
     const ini = R.me.nome.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0].toUpperCase()).join('');
-    box.innerHTML = `<div class="me"><span class="av" aria-hidden="true">${esc(ini)}</span><span class="me-tx"><b>${esc(R.me.nome)}</b><small>${PAP[R.me.papel] || ''}</small></span></div><div class="me-links"><a href="#senha">Trocar senha</a><a href="#" data-sair>Sair</a></div><div class="foot">Master Project · versão 2.0.0</div>`;
+    box.innerHTML = `<div class="me"><span class="av" aria-hidden="true">${esc(ini)}</span><span class="me-tx"><b>${esc(R.me.nome)}</b><small>${PAP[R.me.papel] || ''}</small></span></div><div class="me-links"><a href="#senha">Trocar senha</a><a href="#" data-sair>Sair</a></div><div class="foot">Master Project · versão 2.1.0</div>`;
     box.querySelector('[data-sair]').addEventListener('click', (e) => { e.preventDefault(); salvarPendentes().finally(R.sair); });
     if (R.me.papel === 'admin') document.getElementById('navUsuarios').classList.remove('hidden');
   }
@@ -177,9 +180,28 @@
 
   // ---------- roteamento ----------
   const ROTAS = { inicio: vInicio, guia: vGuia, frente1: vFrente1, frente2: vFrente2, frente3: vFrente3, regras: vRegras, historico: vHistorico, usuarios: vUsuarios, senha: vSenha };
+  // Menu: item da rota acesa, subitens (rotina da Frente 1, seções de Regras) e bolinha da situação de cada conferência.
+  const ROT_NOME = (r) => (r === 'Baixa' ? 'Baixas' : 'Faturamento');
+  const rotinaAberta = () => (state.f1.res ? state.f1.res.rotina || state.f1.rotina : state.f1.rotina);
+  const REGRAS_ABAS = ['regras', 'tipos', 'filiais', 'topicos', 'unidades', 'ajustes'];
+  function atualizaMenu(r) {
+    const f1 = state.f1, rot = f1.pedido || rotinaAberta();
+    document.querySelectorAll('.side a[data-route]').forEach((a) => {
+      let on = a.dataset.route === r;
+      if (on && a.dataset.rotina) on = a.dataset.rotina === rot;
+      if (on && a.dataset.aba) on = a.dataset.aba === state.regras.aba;
+      if (on && a.classList.contains('pai')) on = false;
+      a.classList.toggle('on', on);
+      if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+    });
+    document.querySelectorAll('.side .nv-grupo').forEach((g) => g.classList.toggle('ativo', g.dataset.grupo === r));
+    const ponto = (el, s, vale) => { const st = vale && s.res ? s.fluxo.status : 'vazio'; el.className = 'dot st-' + st; el.title = st === 'vazio' ? 'Sem conferência aberta' : STATUS_FLUXO[st][1]; };
+    document.querySelectorAll('.side [data-dot]').forEach((el) => { const k = el.dataset.dot; if (k === 'f2') ponto(el, state.f2, true); else ponto(el, f1, k === 'f1-' + rotinaAberta()); });
+  }
   function render() {
     const r = ROTAS[state.rota] ? state.rota : 'inicio';
-    document.querySelectorAll('.side a').forEach((a) => a.classList.toggle('on', a.dataset.route === r));
+    atualizaMenu(r);
+    document.body.classList.toggle('dens-comp', state.dens === 'comp');
     $main.innerHTML = '<div class="page">' + ROTAS[r]() + '</div>';
     atualizaCrumbs(r);
     const b = document.getElementById('badgeFila');
@@ -195,13 +217,38 @@
     tx.innerHTML = (sec ? `<span class="muted">${esc(sec)}</span><span class="sep" aria-hidden="true">/</span>` : '') + `<b>${esc(tit)}${esc(det)}</b>`;
     st.innerHTML = s ? pillFluxo(s) : '';
   }
+  // Subrotas do menu: #frente1/fat, #frente1/bx e #regras/<seção>.
+  // A Frente 1 guarda uma conferência por vez: pedir a outra rotina não descarta a aberta, só mostra o aviso.
+  function aplicarSubrota(rota, sub) {
+    const f1 = state.f1; f1.pedido = null;
+    if (rota === 'frente1' && (sub === 'fat' || sub === 'bx')) {
+      const quer = sub === 'bx' ? 'Baixa' : 'Faturamento';
+      if (!f1.res) f1.rotina = quer;
+      else if (rotinaAberta() !== quer) f1.pedido = quer;
+    }
+    if (rota === 'regras' && REGRAS_ABAS.includes(sub) && state.regras.aba !== sub) { state.regras.aba = sub; state.regras.edit = null; }
+  }
   async function irPara() {
-    state.rota = (location.hash || '#inicio').slice(1);
+    const [rota, sub] = (location.hash || '#inicio').slice(1).split('/');
+    state.rota = rota || 'inicio';
     if (R.ativo && R.me.trocar_senha) state.rota = 'senha';
     if (R.ativo) { await salvarPendentes(); await sincronizar(state.rota); }
+    aplicarSubrota(state.rota, sub);
+    document.body.classList.remove('menu-cel');
     render(); $main.focus({ preventScroll: true }); window.scrollTo(0, 0);
   }
   window.addEventListener('hashchange', irPara);
+  if (lerPref('fat.menuMin') === '1') document.body.classList.add('menu-min');
+  const $btnMenu = document.getElementById('btnMenu');
+  if ($btnMenu) {
+    const rotulo = () => { const cel = window.matchMedia('(max-width: 860px)').matches, ab = cel ? document.body.classList.contains('menu-cel') : !document.body.classList.contains('menu-min'); $btnMenu.setAttribute('aria-expanded', String(ab)); $btnMenu.setAttribute('aria-label', ab ? (cel ? 'Fechar o menu' : 'Recolher o menu') : (cel ? 'Abrir o menu' : 'Abrir o menu lateral')); };
+    $btnMenu.addEventListener('click', () => {
+      if (window.matchMedia('(max-width: 860px)').matches) document.body.classList.toggle('menu-cel');
+      else { const min = document.body.classList.toggle('menu-min'); gravarPref('fat.menuMin', min ? '1' : '0'); }
+      rotulo();
+    });
+    window.addEventListener('resize', rotulo); rotulo();
+  }
 
   // ---------- componentes ----------
   const pill = (cls, txt) => `<span class="pill ${cls}">${esc(txt)}</span>`;
@@ -215,7 +262,7 @@
   // ---------- conversa por item: quem decidiu, "Preciso de ajuda" e comentários (só no portal com login)
   // A chave é o idOp na Frente 1 e a chave do aval nos demais itens (u:<unidade> na Frente 2).
   const chaveConv = (fr, key) => (fr === 'f1' && key.startsWith('p:') ? key.slice(2) : key);
-  const itemDec = (fr, k) => state[fr].decisoes[k] || {};
+  const itemDec = (fr, k) => (state[fr].decisoes || {})[k] || {};
   const temAjuda = (d) => !!(d && d.ajuda && d.ajuda.marcado);
   const nComent = (d) => ((d && d.comentarios) || []).length;
   const minhaDecisao = (d) => !!(R.ativo && d && d.decisao && d.usuario_id === R.me.id);
@@ -289,10 +336,11 @@
     const out = fr.map(([k, rota, nome, n]) => {
       const s = state[k], f = s.fluxo, st = f.status;
       const det = k === 'f1' ? `${s.rotina === 'Baixa' ? 'Baixas' : 'Faturamento'} · ${compBR(s.competencia)}` : compBR(s.competencia);
-      const b = { k, rota, nome, n, det };
+      const b = { k, rota: k === 'f1' ? 'frente1/' + (s.rotina === 'Baixa' ? 'bx' : 'fat') : rota, nome, n, det };
       if (!s.res) return { ...b, papel: 'exec', cls: 'q-exec', tag: pill('mute', 'Aguardando arquivos'), quem: s.envPor + ' (executora)', desde: '-', prox: 'Subir os relatórios e processar', acao: 'Abrir' };
-      if (st === 'rascunho') return { ...b, papel: 'exec', cls: 'q-exec', tag: pill('info', 'Em conferência'), quem: s.envPor + ' (executora)', desde: '-', prox: k === 'f1' ? `Registrar as decisões das ${int(s.res.kpis.pendentes)} pendências e enviar` : 'Conferir o check e enviar para aprovação', acao: 'Continuar' };
-      if (st === 'devolvido') return { ...b, papel: 'exec', cls: 'q-dev', tag: pill('bad', 'Devolvido para ajuste'), quem: s.envPor + ' (executora)', desde: f.devolucao.em, prox: 'Ajustar o que foi apontado e reenviar', acao: 'Ajustar' };
+      const pe = k === 'f1' ? (() => { const d = progDecisoes(); return [d.feitas, d.total, 0]; })() : (() => { const u = s.res.unidades.length; return [u - difsF2(s.res).length, u, 0]; })();
+      if (st === 'rascunho') return { ...b, prog: pe, papel: 'exec', cls: 'q-exec', tag: pill('info', 'Em conferência'), quem: s.envPor + ' (executora)', desde: '-', prox: k === 'f1' ? `Registrar as decisões das ${int(s.res.kpis.pendentes)} pendências e enviar` : 'Conferir o check e enviar para aprovação', acao: 'Continuar' };
+      if (st === 'devolvido') return { ...b, prog: pe, papel: 'exec', cls: 'q-dev', tag: pill('bad', 'Devolvido para ajuste'), quem: s.envPor + ' (executora)', desde: f.devolucao.em, prox: 'Ajustar o que foi apontado e reenviar', acao: 'Ajustar' };
       if (st === 'em_aprovacao') { const c = contagemAval(k); return { ...b, prog: [c.sim + c.nao, c.total, c.nao], papel: 'aprov', cls: 'q-aprov', tag: pill('warn', 'Aguardando aprovação'), quem: s.valPor + ' (aprovadora)', desde: f.envio.em, prox: `Dar o aval: ${int(c.sim + c.nao)} de ${int(c.total)} itens avaliados`, acao: 'Avaliar' }; }
       return { ...b, prog: [contagemAval(k).total, contagemAval(k).total, 0], papel: 'fim', cls: 'q-ok', tag: pill('ok', 'Aprovado'), quem: f.aprovacao.por + ' (aprovou)', desde: f.aprovacao.em, prox: 'Baixar o relatório final', acao: 'Ver resultado' };
     });
@@ -308,8 +356,7 @@
   function vInicio() {
     const fila = itensFila(), hist = historico();
     fila.forEach((q) => { q.minha = (q.papel === 'aprov' && podeAprovar(state[q.k])) || (q.papel === 'exec' && podeExecutar()); });
-    const minhas = fila.filter((q) => q.minha), ver = ['tudo', 'exec', 'aprov'].includes(state.filaVer) ? state.filaVer : 'minha';
-    const vis = ver === 'tudo' ? fila : ver === 'exec' ? fila.filter((q) => q.papel === 'exec') : ver === 'aprov' ? fila.filter((q) => q.papel === 'aprov') : minhas;
+    const minhas = fila.filter((q) => q.minha), ver = '';
     const comAprov = fila.filter((q) => q.papel === 'aprov').length;
     const nome = R.ativo ? R.me.nome.split(/\s+/)[0] : '';
     const hr = new Date().getHours(), saud = hr < 12 ? 'Bom dia' : hr < 18 ? 'Boa tarde' : 'Boa noite';
@@ -319,8 +366,14 @@
     const comExec = fila.filter((q) => q.papel === 'exec').length, devolvidas = fila.filter((q) => q.cls === 'q-dev').length;
     const primeiro = minhas[0];
     const sub = minhas.length ? `${minhas.length === 1 ? 'Uma etapa espera' : int(minhas.length) + ' etapas esperam'} por você.` : 'Nada esperando por você agora.';
-    const barra = (q) => (q.prog ? `<div class="prog"><div class="bar"><i style="width:${q.prog[1] ? ((q.prog[0] - q.prog[2]) / q.prog[1]) * 100 : 0}%"></i><i class="n" style="width:${q.prog[1] ? (q.prog[2] / q.prog[1]) * 100 : 0}%"></i></div><span>${int(q.prog[0])} de ${int(q.prog[1])}</span></div>` : '<span class="muted">-</span>');
+    const barra = (q) => (q.prog ? `<div class="prog"><div class="bar"><i style="width:${q.prog[1] ? ((q.prog[0] - q.prog[2]) / q.prog[1]) * 100 : 0}%"></i><i class="n" style="width:${q.prog[1] ? (q.prog[2] / q.prog[1]) * 100 : 0}%"></i></div><span>${int(q.prog[0])} de ${int(q.prog[1])}</span></div>` : '<span class="muted small">sem progresso para mostrar</span>');
     const ponto = (st) => (st === 'Aprovado' ? 'ok' : 'bad');
+    const linhaFila = (q, vez) => `<div class="fl-row ${vez ? 'vez' : ''}"><div class="fr"><b>${esc(q.nome)}</b><small>${esc(q.n)} · ${esc(q.det)}</small></div><div class="fl-sit">${vez ? pill('warn', 'Sua vez') : q.tag}<small>${esc(q.quem)}${q.desde !== '-' ? ' · desde ' + esc(q.desde) : ''}</small></div><div class="fl-prog">${barra(q)}<small>${esc(q.prox)}</small></div><a class="btn ${vez ? 'p' : 'ghost'} sm" href="#${q.rota}">${esc(q.acao)}</a></div>`;
+    const blocos = [
+      ['vez', 'É a sua vez', '#d28027', fila.filter((q) => q.minha && q.papel !== 'fim'), 'Nada esperando por você agora.'],
+      ['outros', 'Com a aprovadora ou a executora', '#5b7fa3', fila.filter((q) => !(q.minha && q.papel !== 'fim') && q.papel !== 'fim'), 'Nenhuma conferência com outra pessoa.'],
+      ['fim', 'Concluídas', '#2e8b5e', fila.filter((q) => q.papel === 'fim'), 'Nenhuma conferência aprovada em aberto. As aprovadas ficam também no histórico.'],
+    ];
     return `<div class="hello"><div><h1>${saud}${nome ? ', ' + esc(nome) : ''}</h1><p>${sub}${devolvidas ? ` ${devolvidas === 1 ? 'Uma conferência voltou' : devolvidas + ' conferências voltaram'} para ajuste.` : ' Nenhuma devolução em aberto.'} Próximo fechamento: ${proxFechamento()} (Faturamento, 1º dia útil).</p></div>
         ${primeiro ? `<a class="btn" href="#${primeiro.rota}">${esc(primeiro.acao)}: ${esc(primeiro.nome)} <span aria-hidden="true">→</span></a>` : ''}</div>
       <div class="kcards">
@@ -329,9 +382,8 @@
         ${kcBtn('Com a aprovadora', int(comAprov), 'aval e decisão', 'data-action="fila-ver" data-v="aprov"', ver === 'aprov')}
         ${kcBtn('Aprovadas no mês', int(aprovMes), devMes ? int(devMes) + ' devolução(ões) no mês' : 'nenhuma devolução no mês', 'data-action="hist-ir" data-v="Aprovado"', false, 'ok')}
       </div>
-      <section class="card flush"><div class="card-head"><h2>Em andamento</h2><div class="btns">${R.ativo ? '<button type="button" class="btn ghost sm" data-action="sync">Atualizar</button>' : ''}<div class="seg" role="group" aria-label="Filtrar a fila"><button type="button" data-action="fila-ver" data-v="minha" class="${ver === 'minha' ? 'on' : ''}">Minha vez · ${int(minhas.length)}</button><button type="button" data-action="fila-ver" data-v="tudo" class="${ver === 'tudo' ? 'on' : ''}">Todas · ${int(fila.length)}</button>${ver === 'exec' || ver === 'aprov' ? `<button type="button" class="on">${ver === 'exec' ? 'Com a executora' : 'Com a aprovadora'} · ${int(vis.length)}</button>` : ''}</div></div></div>
-        ${vis.length ? `<div class="tbl-wrap bare"><table class="fila"><thead><tr><th>Frente</th><th>Situação</th><th>Com quem</th><th>Progresso do aval</th><th>Próximo passo</th><th></th></tr></thead><tbody>${vis.map((q) => `<tr><td class="fr">${esc(q.nome)}<small>${esc(q.n)} · ${esc(q.det)}</small></td><td>${q.minha && q.papel !== 'fim' ? pill('warn', 'Sua vez') : q.tag}</td><td>${esc(q.quem)}${q.desde !== '-' ? `<small class="muted" style="display:block">desde ${esc(q.desde)}</small>` : ''}</td><td>${barra(q)}</td><td class="nx">${esc(q.prox)}</td><td class="num"><a class="btn ${q.minha && q.papel !== 'fim' ? '' : 'ghost'} sm" href="#${q.rota}">${esc(q.acao)}</a></td></tr>`).join('')}</tbody></table></div>` : `<div class="empty">Nada esperando por você agora. <button type="button" class="btn ghost sm" data-action="fila-ver" data-v="tudo">Ver todas</button></div>`}
-      </section>
+      ${blocos.map(([id, tit, cor, lista, vazio]) => `<section class="card fila-bloco" id="bloco-${id}"><div class="card-head"><h2><span class="fb-pt" style="background:${cor}" aria-hidden="true"></span>${tit} <span class="bdg mute">${int(lista.length)}</span></h2>${id === 'vez' && R.ativo ? '<button type="button" class="btn ghost sm" data-action="sync">Atualizar</button>' : ''}</div>
+        ${lista.length ? `<div class="fila-l">${lista.map((q) => linhaFila(q, id === 'vez')).join('')}</div>` : `<p class="muted fila-vazio">${vazio}</p>`}</section>`).join('')}
       <div class="duas">
         <section class="card"><div class="card-head"><h2>Atividade recente</h2><a class="btn ghost sm" href="#historico">Ver histórico</a></div>
           ${hist.length ? `<ol class="ativ">${hist.slice(0, 5).map((x) => `<li><span class="pt ${ponto(x.status || 'Aprovado')}" aria-hidden="true"></span><span><b>${esc(x.frente)} ${esc(compBR(x.competencia))}</b> ${(x.status || 'Aprovado') === 'Aprovado' ? 'aprovada' : 'devolvida'} por ${esc(x.por)}${x.obs ? ': ' + esc(x.obs.slice(0, 90)) : ''}<small>${esc(x.em)}</small></span></li>`).join('')}</ol>` : '<p class="muted">Nenhuma aprovação registrada ainda.</p>'}</section>
@@ -356,11 +408,11 @@
       : { vez: false, t: 'Aguardando a executora', p: ['A executora sobe os relatórios e processa. Quando ela enviar para aprovação, a conferência aparece na sua fila de trabalho.'] };
     if (st === 'rascunho') return exec
       ? { vez: true, t: f1 ? 'Conferir e registrar as decisões' : 'Conferir o resumo', p: f1
-        ? ['Na Visão geral, veja os indicadores e a matriz unidade x dia. As células vermelhas são os dias e as unidades com pendência: o clique leva para essas pendências. Os tipos sem regra ficam em "Regras aplicadas".', 'Na aba "Pendências", registre uma decisão para cada operação: Reprocessar, Justificar, Criar regra ou Abrir chamado, com observação quando ajudar. O filtro "Sem decisão" mostra o que falta. Tudo é salvo sozinho.', `Clique em "Enviar para aprovação" na barra de andamento ou na aba "Aprovação", onde você escolhe ${esc(quemAprova)} e deixa um comentário. Dá para enviar sem todas as decisões: o portal avisa quantas faltam.`]
-        : ['Na Visão geral, confira os indicadores e o consolidado (o detalhe por unidade fica na sub-aba ao lado).', 'Na aba "Check e exceções", veja o razão x resumo, os alunos BI x resumo e os lançamentos sem aluno, fora das unidades ou sem tópico.', `Clique em "Enviar para aprovação" na barra de andamento ou na aba "Aprovação", onde você escolhe ${esc(quemAprova)}.`] }
+        ? ['Na Visão geral, veja os indicadores e a matriz unidade x dia. As células vermelhas são os dias e as unidades com pendência: o clique leva para essas pendências. Os tipos sem regra ficam em "Regras aplicadas".', 'Na aba "Pendências", registre uma decisão para cada operação: Reprocessar, Justificar, Criar regra ou Abrir chamado, com observação quando ajudar. O filtro "Sem decisão" mostra o que falta. Tudo é salvo sozinho.', `Clique em "Enviar para aprovação" na faixa do topo ou na aba "Aprovação", onde você escolhe ${esc(quemAprova)} e deixa um comentário. Dá para enviar sem todas as decisões: o portal avisa quantas faltam.`]
+        : ['Na Visão geral, confira os indicadores e o consolidado (o detalhe por unidade fica na sub-aba ao lado).', 'Na aba "Check e exceções", veja o razão x resumo, os alunos BI x resumo e os lançamentos sem aluno, fora das unidades ou sem tópico.', `Clique em "Enviar para aprovação" na faixa do topo ou na aba "Aprovação", onde você escolhe ${esc(quemAprova)}.`] }
       : { vez: false, t: 'Em conferência com a executora', p: ['A executora está registrando as decisões. Quando ela enviar, a conferência aparece na sua fila de trabalho.'] };
     if (st === 'devolvido') return exec
-      ? { vez: true, t: 'Ajustar o que foi devolvido', p: ['Leia o motivo da devolução na aba "Aprovação". Os itens em desacordo aparecem em vermelho nas tabelas, com a observação da aprovadora.', 'Ajuste as decisões. Se precisar de arquivos novos, suba e processe de novo em "Arquivos de entrada", na aba "Relatórios": o trâmite e o aval dos itens que continuam são mantidos.', 'Clique em "Reenviar para aprovação" na barra de andamento ou na aba "Aprovação".'] }
+      ? { vez: true, t: 'Ajustar o que foi devolvido', p: ['Leia o motivo da devolução na aba "Aprovação". Os itens em desacordo aparecem em vermelho nas tabelas, com a observação da aprovadora.', 'Ajuste as decisões. Se precisar de arquivos novos, suba e processe de novo em "Arquivos de entrada", na aba "Relatórios": o trâmite e o aval dos itens que continuam são mantidos.', 'Clique em "Reenviar para aprovação" na faixa do topo ou na aba "Aprovação".'] }
       : { vez: false, t: 'Devolvido para a executora', p: ['A conferência voltou para ajuste. Quando a executora reenviar, ela aparece na sua fila de trabalho, já filtrada nos itens em desacordo.'] };
     if (st === 'em_aprovacao') return aprov
       ? { vez: true, t: 'Dar o aval e decidir', p: [`Na aba "Aprovação", no painel "Aval da aprovadora", avalie cada item: De acordo (tecla A) ou Não de acordo (tecla N). Use as setas para navegar. Ao marcar de acordo, o portal já vai para o próximo item.`, 'Em item com problema, marque Não de acordo e escreva a observação: ela volta junto com a devolução.', 'Em "Decisão final", logo abaixo do painel, marque a confirmação de que revisou e clique em "Aprovar". Se algum item estiver em desacordo, use "Devolver para ajuste".'] }
@@ -400,22 +452,23 @@
   // Linha de apoio de cada aba (o número que importa ali) e a marca: alerta (laranja) ou ok (verde).
   function infoAbas(fr) {
     const s = state[fr], r = s.res, st = s.fluxo.status, edita = st === 'rascunho' || st === 'devolvido';
-    const aprov = { t: STATUS_FLUXO[st][1], m: (st === 'devolvido' && podeExecutar()) || (st === 'em_aprovacao' && podeAprovar(s)) ? 'alerta' : st === 'aprovado' ? 'ok' : '' };
-    const rel = { t: st === 'aprovado' ? 'relatório e Excel liberados' : 'liberados após a aprovação', m: st === 'aprovado' ? 'ok' : '' };
+    const ca = contagemAval(fr);
+    const aprov = { t: STATUS_FLUXO[st][1], m: (st === 'devolvido' && podeExecutar()) || (st === 'em_aprovacao' && podeAprovar(s)) ? 'alerta' : st === 'aprovado' ? 'ok' : '', n: st === 'em_aprovacao' ? ca.sem || null : st === 'devolvido' ? ca.nao || null : null };
+    const rel = { t: st === 'aprovado' ? 'relatório e Excel liberados' : 'liberados após a aprovação', m: st === 'aprovado' ? 'ok' : '', n: null };
     if (fr === 'f1') {
       const k = r.kpis, d = progDecisoes();
       return {
-        visao: { t: `${int(k.total)} operações · ${int(k.pendentes)} pendentes`, m: '' },
-        pend: { t: d.total ? `${int(d.feitas)} de ${int(d.total)} com decisão` : 'nenhuma pendência', m: !d.faltam ? 'ok' : edita ? 'alerta' : '' },
-        regras: { t: `${r.semRegra.length ? int(r.semRegra.length) + ' tipo(s) sem regra' : 'todos os tipos com regra'} · ${int(k.justificado)} justificadas`, m: r.semRegra.length ? 'alerta' : '' },
+        visao: { t: `${int(k.total)} operações · ${int(k.pendentes)} pendentes`, m: '', n: k.pendentes || null },
+        pend: { t: d.total ? `${int(d.feitas)} de ${int(d.total)} com decisão` : 'nenhuma pendência', m: !d.faltam ? 'ok' : edita ? 'alerta' : '', n: d.total ? (d.faltam || d.total) : null },
+        regras: { t: `${r.semRegra.length ? int(r.semRegra.length) + ' tipo(s) sem regra' : 'todos os tipos com regra'} · ${int(k.justificado)} justificadas`, m: r.semRegra.length ? 'alerta' : '', n: r.semRegra.length || null },
         aprov, rel,
       };
     }
     const difs = difsF2(r), re = (r.realocacoes || []).length, aj = (r.ajustesAplicados || []).length;
     return {
-      visao: { t: `${int(r.unidades.length)} unidades · ${int(r.topicos.length)} tópicos`, m: '' },
-      chk: { t: difs.length ? `${int(difs.length)} unidade(s) com diferença` : `${int(r.unidades.length)} de ${int(r.unidades.length)} unidades batem`, m: difs.length ? 'alerta' : 'ok' },
-      regras: { t: re || aj ? `${int(re)} realocação(ões) · ${int(aj)} ajuste(s)` : 'nenhuma aplicada', m: '' },
+      visao: { t: `${int(r.unidades.length)} unidades · ${int(r.topicos.length)} tópicos`, m: '', n: r.unidades.length },
+      chk: { t: difs.length ? `${int(difs.length)} unidade(s) com diferença` : `${int(r.unidades.length)} de ${int(r.unidades.length)} unidades batem`, m: difs.length ? 'alerta' : 'ok', n: difs.length || null },
+      regras: { t: re || aj ? `${int(re)} realocação(ões) · ${int(aj)} ajuste(s)` : 'nenhuma aplicada', m: '', n: re + aj || null },
       aprov, rel,
     };
   }
@@ -423,64 +476,93 @@
     const atual = abaAtual(fr), info = infoAbas(fr);
     return ABAS[fr].map(([id, nome]) => {
       const i = info[id], on = id === atual;
-      return `<button type="button" role="tab" class="et ${i.m ? 'et-' + i.m : ''} ${on ? 'on' : ''}" data-action="aba" data-fr="${fr}" data-v="${id}" aria-selected="${on}"><b>${i.m ? '<span class="et-dot" aria-hidden="true"></span>' : ''}${esc(nome)}</b><small>${esc(i.t)}</small></button>`;
+      return `<button type="button" role="tab" class="et ${on ? 'on' : ''}" data-action="aba" data-fr="${fr}" data-v="${id}" aria-selected="${on}" title="${esc(i.t)}"><b>${esc(nome)}</b>${i.n != null ? `<span class="bdg ${i.m === 'alerta' ? '' : i.m === 'ok' ? 'ok' : 'mute'}">${int(i.n)}</span>` : ''}</button>`;
     }).join('');
   }
   const barraProg = (feito, total, nao = 0) => `<span class="and-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${feito}"><i style="width:${total ? ((feito - nao) / total) * 100 : 0}%"></i>${nao ? `<i class="n" style="width:${(nao / total) * 100}%"></i>` : ''}</span>`;
-  // Barra fixa de andamento: decisões (Frente 1), check (Frente 2) ou aval, com o botão do próximo passo.
-  function andamentoInner(fr) {
-    const s = state[fr], r = s.res, f = s.fluxo, st = f.status, g = passoAgora(fr), atual = abaAtual(fr);
-    let meio = '', acao = '';
+  // Quatro passos clicáveis: Arquivos, Conferência, Aprovação e Relatório final.
+  function passos4(fr) {
+    const s = state[fr], st = s.res ? s.fluxo.status : 'vazio', f1 = fr === 'f1';
+    let conf = ['fut', 'Depois dos arquivos'], ap = ['fut', 'Depois do envio'];
     if (st === 'rascunho' || st === 'devolvido') {
-      if (fr === 'f1') {
-        const d = progDecisoes();
-        meio = d.total ? `<b>${int(d.feitas)} de ${int(d.total)} decisões registradas</b>${barraProg(d.feitas, d.total)}<span class="and-falta">${d.faltam ? `faltam ${int(d.faltam)}` : 'todas decididas'}</span>${d.faltam && atual !== 'pend' ? `<button type="button" class="btn ghost sm" data-action="f1-ver-sem-dec">Ver as que faltam</button>` : ''}` : '<b>Nenhuma pendência para decidir</b>';
+      const falta = f1 ? progDecisoes().faltam : difsF2(s.res).length;
+      conf = ['agora', st === 'devolvido' ? 'Devolvida: ajustar' : !falta ? 'Pronta para enviar' : f1 ? `Faltam ${int(falta)} decisões` : `${int(falta)} unidade(s) com diferença`];
+      if (st === 'devolvido') ap = ['volta', 'Devolvida por ' + s.fluxo.devolucao.por];
+    } else if (s.res) conf = ['ok', 'Enviada'];
+    if (st === 'em_aprovacao') { const c = contagemAval(fr); ap = ['agora', `Com a aprovadora · ${int(c.sim + c.nao)} de ${int(c.total)}`]; }
+    if (st === 'aprovado') ap = ['ok', 'Aprovada'];
+    const itens = [
+      ['Arquivos', s.res ? ['ok', 'Carregados'] : ['agora', 'Suba e processe'], 'data-action="ir-secao" data-alvo="sec-arquivos"'],
+      ['Conferência', conf, `data-action="aba" data-v="${f1 ? 'pend' : 'chk'}"`],
+      ['Aprovação', ap, 'data-action="aba" data-v="aprov"'],
+      ['Relatório final', st === 'aprovado' ? ['ok', 'Liberado'] : ['fut', 'Depois da aprovação'], 'data-action="aba" data-v="rel"'],
+    ];
+    return itens.map(([t, [c, info], acao], i) => `<li><button type="button" class="ps ps-${c}" ${s.res ? acao + ` data-fr="${fr}"` : 'disabled'} ${c === 'agora' ? 'aria-current="step"' : ''}><span class="bola" aria-hidden="true">${c === 'ok' ? '✓' : c === 'volta' ? '!' : i + 1}</span><span class="ps-tx"><b>${t}</b><small>${esc(info)}</small></span></button></li>`).join('');
+  }
+  // Faixa "de quem é a vez", com um único botão laranja para o próximo passo.
+  function vezInner(fr) {
+    const s = state[fr], f1 = fr === 'f1', exec = podeExecutar(), g = passoAgora(fr), st = s.res ? s.fluxo.status : 'vazio';
+    const B = (txt, attrs) => `<button type="button" class="btn p" ${attrs}>${txt}</button>`;
+    let tit = '', det = '', bar = '', bt = '', calma = false;
+    if (!s.res) {
+      if (exec) { tit = 'Sua vez.'; det = f1 ? 'Escolha a rotina e a competência, suba os três relatórios e processe.' : 'Suba o razão e a base de alunos e gere o resumo.'; bt = B('Escolher arquivos', `data-action="upload" data-alvo="${fr}"`); }
+      else { calma = true; tit = 'Com a executora.'; det = 'Ela sobe os relatórios e processa. Quando enviar, a conferência aparece na sua fila.'; }
+    } else if (st === 'rascunho' || st === 'devolvido') {
+      const dev = st === 'devolvido';
+      if (f1) {
+        const d = progDecisoes(); det = d.total ? `${int(d.feitas)} de ${int(d.total)} decisões registradas.` : 'Nenhuma pendência para decidir.'; if (d.total) bar = barraProg(d.feitas, d.total);
+        if (exec) { tit = dev ? 'Devolvido para você.' : d.faltam ? 'Sua vez.' : 'Tudo decidido.'; bt = d.faltam ? B('Decidir a próxima', 'data-action="f1-proxima"') : B(dev ? 'Reenviar para aprovação' : 'Enviar para aprovação', 'data-action="fluxo-enviar" data-fr="f1"'); }
       } else {
-        const difs = difsF2(r), n = r.unidades.length;
-        meio = `<b>Check: ${int(n - difs.length)} de ${int(n)} unidades batem</b>${barraProg(n - difs.length, n)}<span class="and-falta">${difs.length ? `${int(difs.length)} com diferença` : 'check fechado'}</span>`;
+        const n = s.res.unidades.length, df = difsF2(s.res).length; det = `Check: ${int(n - df)} de ${int(n)} unidades batem.`; bar = barraProg(n - df, n);
+        if (exec) { tit = dev ? 'Devolvido para você.' : 'Sua vez.'; bt = B(dev ? 'Reenviar para aprovação' : 'Enviar para aprovação', 'data-action="fluxo-enviar" data-fr="f2"'); }
       }
-      if (st === 'devolvido') meio = pill('bad', 'Devolvido por ' + f.devolucao.por) + meio;
-      if (podeExecutar()) acao = `<button type="button" class="btn sm" data-action="fluxo-enviar" data-fr="${fr}">${st === 'devolvido' ? 'Reenviar para aprovação' : 'Enviar para aprovação'}</button>`;
+      if (dev) det = `${esc(s.fluxo.devolucao.por)} devolveu em ${esc(s.fluxo.devolucao.em)}. ${det}`;
+      if (!exec) { calma = true; tit = 'Com a executora.'; det += ' Você pode consultar e comentar enquanto isso.'; }
     } else if (st === 'em_aprovacao') {
-      const c = contagemAval(fr);
-      meio = `<b>Aval: ${int(c.sim + c.nao)} de ${int(c.total)} itens avaliados</b>${barraProg(c.sim + c.nao, c.total, c.nao)}<span class="and-falta">${c.nao ? `${int(c.nao)} não de acordo · ` : ''}${c.sem ? `faltam ${int(c.sem)}` : 'todos avaliados'}</span>`;
-      if (podeAprovar(s) && atual !== 'aprov') acao = `<button type="button" class="btn sm" data-action="ir-secao" data-fr="${fr}" data-alvo="avalws-${fr}">Ir para o aval</button>`;
-    } else {
-      meio = `<b>Aprovado por ${esc(f.aprovacao.por)} em ${esc(f.aprovacao.em)}</b>`;
-      if (atual !== 'rel') acao = `<button type="button" class="btn sm" data-action="aba" data-fr="${fr}" data-v="rel">Ver relatórios</button>`;
-    }
-    return `<span class="pill ${g.vez ? 'info' : 'mute'}">${g.vez ? (R.ativo ? 'Sua vez' : 'Próximo passo') : 'Aguardando'}</span><div class="and-meio">${meio}</div>${acao}
-      <details class="vez-como"><summary>Como fazer</summary><p class="small"><b>${g.t}</b></p><ol>${g.p.map((x) => `<li>${x}</li>`).join('')}</ol><a href="#guia" class="small">Como funciona o fluxo</a></details>`;
+      const c = contagemAval(fr); bar = barraProg(c.sim + c.nao, c.total, c.nao);
+      det = `${int(c.sim + c.nao)} de ${int(c.total)} itens avaliados${c.nao ? ` · ${int(c.nao)} não de acordo` : ''}.`;
+      if (podeAprovar(s)) { tit = 'Sua vez. Confira os itens e dê o aval.'; bt = B('Dar o aval', `data-action="ir-secao" data-fr="${fr}" data-alvo="avalws-${fr}"`); }
+      else { calma = true; tit = `Com ${esc(s.valPor || 'a aprovadora')}.`; det += ' Você pode consultar e comentar enquanto isso.'; }
+    } else { tit = 'Conferência concluída.'; det = `Aprovada por ${esc(s.fluxo.aprovacao.por)} em ${esc(s.fluxo.aprovacao.em)}.`; bt = B('Abrir relatório', `data-action="fluxo-abrir" data-fr="${fr}"`); }
+    const como = `<details class="vez-como"><summary>Como fazer</summary><p class="small"><b>${g.t}</b></p><ol>${g.p.map((x) => `<li>${x}</li>`).join('')}</ol><a href="#guia" class="small">Como funciona o fluxo</a></details>`;
+    return { html: `<div class="vez-tx"><b>${tit}</b> <span>${det}</span></div>${bar}${bt}${como}`, calma };
   }
-  function navFrente(fr) {
-    return `<nav class="etapas" role="tablist" aria-label="Assuntos da conferência" id="abas-${fr}">${abasInner(fr)}</nav>
-      <section class="andamento" id="andamento-${fr}" aria-label="Andamento do trabalho">${andamentoInner(fr)}</section>`;
+  // Esqueleto comum das frentes com conferência: o mesmo cabeçalho, as mesmas abas e a mesma faixa.
+  function cabConf(fr, titulo, texto) {
+    const s = state[fr], f1 = fr === 'f1', v = vezInner(fr);
+    const kick = `Frente ${f1 ? '1 · ' + ROT_NOME(rotinaAberta()) : '2'} · ${compBR(s.competencia)}`;
+    return `<section class="conf" id="cab-${fr}" aria-label="Andamento da conferência">
+      <div class="conf-topo"><div><div class="kicker">${esc(kick)}</div><h1>${esc(titulo)}</h1>${texto ? `<p>${texto}</p>` : ''}</div><div class="conf-dir">${s.res ? pillFluxo(s) : pill('mute', 'Aguardando arquivos')}${botaoNova(fr)}</div></div>
+      <ol class="passos4" id="passos-${fr}">${passos4(fr)}</ol>
+      <div class="vez-faixa ${v.calma ? 'calma' : ''}" id="vez-${fr}">${v.html}</div></section>` +
+      (s.res ? `<nav class="etapas abas" role="tablist" aria-label="Assuntos da conferência" id="abas-${fr}">${abasInner(fr)}</nav>` : '');
   }
-  // Atualiza a barra, as abas e os contadores sem redesenhar a página (mantém rolagem e foco).
+  // Atualiza os passos, a faixa, as abas e os contadores sem redesenhar a página (mantém rolagem e foco).
   function atualizaAndamento(fr) {
-    const el = document.getElementById('andamento-' + fr); if (!el || !state[fr].res) return;
-    const aberto = !!el.querySelector('details.vez-como[open]');
-    el.innerHTML = andamentoInner(fr);
-    if (aberto) el.querySelector('details.vez-como').open = true;
+    if (!state[fr].res) return;
+    const ps = document.getElementById('passos-' + fr); if (ps) ps.innerHTML = passos4(fr);
+    const vz = document.getElementById('vez-' + fr);
+    if (vz) { const aberto = !!vz.querySelector('details.vez-como[open]'), v = vezInner(fr); vz.innerHTML = v.html; vz.classList.toggle('calma', v.calma); if (aberto) vz.querySelector('details.vez-como').open = true; }
     const ab = document.getElementById('abas-' + fr); if (ab) ab.innerHTML = abasInner(fr);
-    const ch = document.getElementById('chips-f1'); if (fr === 'f1' && ch) ch.innerHTML = chipsF1(state.f1.res);
+    if (fr === 'f1') { const ch = document.getElementById('chips-f1'); if (ch) ch.innerHTML = chipsF1(state.f1.res); const at = document.getElementById('ativos-f1'); if (at) at.innerHTML = ativosF1(state.f1.res); }
+    atualizaMenu(state.rota);
+  }
+  // Gráfico de barras clicável: cada barra abre a lista já filtrada.
+  function barras(titulo, itens, cls = '') {
+    const max = Math.max(1, ...itens.map((x) => x[1]));
+    return `<div class="graf"><div class="graf-t">${titulo}</div>${itens.length ? itens.map(([rot, n, attrs, c, val]) => `<button type="button" class="gb" ${attrs} title="${esc(rot)}: ${esc(val || int(n))}"><span class="gb-l">${esc(rot)}</span><span class="gb-b"><i class="${c || cls}" style="width:${(n / max) * 100}%"></i></span><span class="gb-n">${esc(val || int(n))}</span></button>`).join('') : '<p class="small muted">Nada a mostrar.</p>'}</div>`;
   }
   function subAbas(fr, lista, atual) {
     return `<div class="subabas" role="tablist">${lista.map(([id, nome, qtd]) => `<button type="button" role="tab" aria-selected="${id === atual}" class="${id === atual ? 'on' : ''}" data-action="sub" data-fr="${fr}" data-v="${id}">${esc(nome)}${qtd != null ? ` <span class="ct">${esc(qtd)}</span>` : ''}</button>`).join('')}</div>`;
   }
   // Sem conferência processada, a frente mostra só o envio dos arquivos, com o passo a passo recolhido.
-  function comoFazerSolto(fr) {
-    const g = passoAgora(fr);
-    return `<details class="box"><summary>Como fazer: ${g.t}</summary><ol class="small" style="margin:0 0 8px;padding-left:18px">${g.p.map((x) => `<li>${x}</li>`).join('')}</ol><a href="#guia" class="small">Como funciona o fluxo</a></details>`;
-  }
-
   function vGuia() {
     const voce = R.ativo ? `<p class="small muted" style="margin-top:6px">Você entrou como <b>${esc(NOME_PAPEL[papel()] || '')}</b>.</p>` : '';
     const etapa = (n, t, quem, itens) => `<li class="g-etapa"><span class="g-n">${n}</span><div><h3>${t}</h3><p class="small muted">${quem}</p><ul>${itens.map((x) => `<li>${x}</li>`).join('')}</ul></div></li>`;
     return cabecalho('Ajuda', 'Como funciona o portal', 'Quem executa sobe e confere, quem aprova dá o aval item a item, e só depois da aprovação sai o resultado final.') + voce +
       `<div class="card"><div class="card-head"><h2>As quatro etapas</h2></div><ol class="g-etapas">
         ${etapa(1, 'Envio dos arquivos', 'Executora', ['Frente 1 (Conferência da Integração): rotina Faturamento no 1º dia útil e Baixas no 4º dia útil. Relatório de Integração do Protheus, Movimentação Contábil do Lyceum e Razão do Protheus.', 'Frente 2 (Resumo de Tópicos): mensal. Razão do Protheus (contas de resultado) e Base de Alunos do BI, que pode ser a exportação direta do BI, sem tratar. O portal usa os ativos (ATIVOS_HOJE), o tipo de aluno e a unidade (Medicina na unidade MED, os demais cursos na EXMED/ODON). A lista de alunos do Lyceum é opcional.', 'Os arquivos são lidos no computador de quem sobe e não vão para o servidor. Só o resultado da conferência fica guardado no portal.'])}
-        ${etapa(2, 'Conferência', 'Executora', ['O portal cruza as bases e organiza o resultado em cinco abas: Visão geral, a área de trabalho (Pendências na Frente 1, Check e exceções na Frente 2), Regras aplicadas, Aprovação e Relatórios.', 'A barra de andamento, logo abaixo das abas, fica sempre visível: mostra quanto falta e tem o botão de envio.', 'Na Frente 1, a executora registra uma decisão para cada pendência: Reprocessar, Justificar, Criar regra ou Abrir chamado. Dá para marcar várias e decidir em lote, e clicar na linha abre o painel da operação. Tudo é salvo sozinho.', 'Pela barra de andamento ou na aba "Aprovação", ela escolhe a aprovadora e clica em "Enviar para aprovação". Dá para enviar sem todas as decisões: o portal avisa quantas faltam.'])}
+        ${etapa(2, 'Conferência', 'Executora', ['O portal cruza as bases e organiza o resultado em cinco abas: Visão geral, a área de trabalho (Pendências na Frente 1, Check e exceções na Frente 2), Regras aplicadas, Aprovação e Relatórios.', 'No topo, os quatro passos e a faixa de quem é a vez mostram quanto falta e têm o botão do próximo passo.', 'Na Frente 1, a executora registra uma decisão para cada pendência: Reprocessar, Justificar, Criar regra ou Abrir chamado. Dá para marcar várias e decidir em lote, e clicar na linha abre o painel da operação. Tudo é salvo sozinho.', 'Pela faixa do topo ou na aba "Aprovação", ela escolhe a aprovadora e clica em "Enviar para aprovação". Dá para enviar sem todas as decisões: o portal avisa quantas faltam.'])}
         ${etapa(3, 'Aprovação', 'Aprovadora (Raquel)', ['A conferência aparece na fila de trabalho dela, com o painel "Aval da aprovadora" na aba "Aprovação" da frente.', 'Ela avalia cada item: De acordo ou Não de acordo, com observação. Atalhos: A, N e as setas.', 'Para aprovar, todos os itens precisam estar de acordo e ela marca a confirmação de que revisou. Se algo estiver errado, ela devolve: a conferência volta para a executora com os itens e as observações.'])}
         ${etapa(4, 'Resultado final', 'Todas as pessoas', ['Depois da aprovação, a aba "Relatórios" libera o relatório final em HTML (com o carimbo da aprovação, o trâmite e o aval item a item) e o Excel.', 'O relatório fica no "Histórico de aprovações" e pode ser reaberto por qualquer pessoa do portal.'])}
       </ol></div>
@@ -490,7 +572,7 @@
         <div><b>Regras aplicadas</b><span>O que o portal resolveu sozinho e o que ficou sem regra.</span></div>
         <div><b>Aprovação</b><span>Envio, aval item a item, decisão final e o trâmite em linha do tempo.</span></div>
         <div><b>Relatórios</b><span>Relatório final e Excel, liberados depois da aprovação, e os arquivos de entrada.</span></div>
-      </div><p class="small muted" style="margin-top:12px">A barra de andamento, logo abaixo das abas, fica sempre visível: mostra quanto falta e tem o botão do próximo passo.</p></div>
+      </div><p class="small muted" style="margin-top:12px">No topo de cada conferência ficam os quatro passos (Arquivos, Conferência, Aprovação e Relatório final, cada um leva à sua aba) e a faixa de quem é a vez, com quanto falta e um botão laranja para o próximo passo.</p></div>
       <div class="grid f" style="margin-bottom:16px">
         <div class="card" style="margin:0"><div class="card-head"><h2>Executora</h2></div><ul class="g-lista"><li>Sobe os relatórios e processa</li><li>Registra as decisões das pendências</li><li>Envia e reenvia para aprovação</li><li>Ajusta as regras e os parâmetros</li><li>Baixa o resultado final</li></ul></div>
         <div class="card" style="margin:0"><div class="card-head"><h2>Aprovadora</h2></div><ul class="g-lista"><li>Dá o aval em cada item</li><li>Aprova ou devolve para ajuste</li><li>Consulta regras e histórico</li><li>Baixa o resultado final</li></ul></div>
@@ -518,9 +600,8 @@
     const s = state.f1;
     const pronto = F1_ARQS.every(([t]) => s.reports[t] && s.reports[t].rows);
     const tabelasNoArquivo = s.reports.tipoOperacao || s.reports.regra;
-    let html = cabecalho('Frente 1', 'Conferência da Integração',
-      'Confere se tudo que foi gerado no Lyceum subiu para o Protheus e entrou no razão. O "verde" da integração não basta: só o cruzamento com o razão confirma.',
-      botaoNova('f1'));
+    let html = cabConf('f1', 'Conferência da Integração',
+      'Confere se tudo que foi gerado no Lyceum subiu para o Protheus e entrou no razão. O "verde" da integração não basta: só o cruzamento com o razão confirma.');
     const upInner = `<div class="row" style="margin-bottom:16px">
         <div class="fld"><span class="small" style="font-weight:600;color:var(--ink-2)">Rotina</span>
           <div class="seg" role="group" aria-label="Rotina">
@@ -540,9 +621,9 @@
         ${pronto ? '' : '<span class="small muted">Suba os 3 relatórios para liberar o processamento.</span>'}
       </div>`;
     const resumoArq = `${F1_ARQS.filter(([t]) => s.reports[t]).length} relatórios · ${s.rotina === 'Baixa' ? 'Baixas' : 'Faturamento'} · ${compBR(s.competencia)}${s.conf ? ' · processado por ' + esc(s.conf.criado_por) + ' em ' + esc(s.conf.criado_em) : ''}`;
-    if (!s.res) return html + cardUpload('Relatórios do dia', s, upInner, resumoArq) + comoFazerSolto('f1');
+    if (!s.res) return html + cardUpload('Relatórios do dia', s, upInner, resumoArq);
     const r = s.res, k = r.kpis, aba = abaAtual('f1');
-    html += navFrente('f1');
+    html += avisoRotina();
 
     // Visão geral: indicadores, alerta, matriz unidade x dia e o informativo sem origem no Lyceum.
     if (aba === 'visao') {
@@ -556,6 +637,7 @@
       </div>
       ${k.pendentes ? `<div class="alert bad"><div><b>${int(k.pendentes)} operação(ões) pendente(s) em ${r.reprocessar.length} combinação(ões) de unidade e dia.</b>${int(k.nao_integrado)} não integraram · ${int(k.nao_contabilizado)} integraram mas não estão no razão · ${int(k.erro)} com erro na integração.</div><button type="button" class="btn sm" data-action="aba" data-fr="f1" data-v="pend" style="margin-left:auto">Ver pendências</button></div>`
         : `<div class="alert ok"><div><b>Tudo conferido.</b>Todas as operações do escopo estão contabilizadas no razão ou justificadas por regra.</div></div>`}
+      ${k.pendentes ? `<div class="g2">${graficosF1(r)}</div>` : ''}
       <h3 style="margin:18px 0 10px">Unidade x dia <span class="small muted" style="font-weight:400">· clique numa célula vermelha para ver essas pendências</span></h3>
       ${matriz(r)}
       </div>`;
@@ -566,7 +648,7 @@
       return html;
     }
 
-    if (aba === 'pend') return html + cardPendencias(r) + painelOp(r);
+    if (aba === 'pend') { const po = painelOp(r); return html + `<div class="duo ${po ? 'com-op' : ''}">${cardPendencias(r)}${po}</div>`; }
 
     // Regras aplicadas: a pré-análise (tipos sem regra) e as justificadas automaticamente.
     if (aba === 'regras') {
@@ -586,6 +668,25 @@
     if (aba === 'aprov') return html + blocoAprovacao('f1') + fl.aprov + tramiteLinha('f1');
     // Relatórios: relatório final, Excel, lista de reprocessamento e, embaixo, os arquivos de entrada.
     return html + fl.fim + cardReprocessar(r, s) + cardUpload('Arquivos de entrada', s, upInner, resumoArq);
+  }
+
+  // A Frente 1 guarda uma conferência por vez. Pedir a outra rotina no menu nunca descarta a aberta.
+  function avisoRotina() {
+    const s = state.f1, quer = s.pedido;
+    if (!quer || !s.res || rotinaAberta() === quer) return '';
+    const st = s.fluxo.status, cur = ROT_NOME(rotinaAberta()), q = ROT_NOME(quer), sit = STATUS_FLUXO[st][1].toLowerCase();
+    const msg = st === 'aprovado' ? `Ela já está aprovada e guardada no histórico. Você pode começar a de ${q}.`
+      : st === 'em_aprovacao' ? `Ela está com a aprovadora. Espere a aprovação ou a devolução para começar a de ${q}.`
+      : `Para não perder o trabalho em aberto, termine e envie a de ${cur} antes de começar a de ${q}.`;
+    return `<div class="alert info" id="aviso-rotina"><div><b>A Frente 1 guarda uma conferência por vez, e a aberta é a de ${esc(cur)} (${esc(sit)}).</b>${esc(msg)}</div><div class="btns" style="margin-left:auto">${st === 'aprovado' && podeExecutar() ? `<button type="button" class="btn sm" data-action="f1-comecar" data-v="${esc(quer)}">Começar ${esc(q)}</button>` : ''}<a class="btn ghost sm" href="#frente1/${rotinaAberta() === 'Baixa' ? 'bx' : 'fat'}">Continuar na de ${esc(cur)}</a></div></div>`;
+  }
+  // Visão geral da Frente 1: onde estão as pendências (clique abre a lista filtrada).
+  function graficosF1(r) {
+    const k = r.kpis, porUn = new Map();
+    r.pendencias.forEach((p) => porUn.set(p.filial, (porUn.get(p.filial) || 0) + 1));
+    const un = [...porUn.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8);
+    return barras('Pendências por situação <span class="small muted">· clique para abrir a lista</span>', [['Não integrou', k.nao_integrado, 'data-action="f1-ir-pend" data-sit="nao_integrado"', 'bad'], ['Fora do razão', k.nao_contabilizado, 'data-action="f1-ir-pend" data-sit="nao_contabilizado"', 'warn'], ['Erro na integração', k.erro, 'data-action="f1-ir-pend" data-sit="erro"', 'bad']].filter((x) => x[1]))
+      + barras(`Pendências por unidade${porUn.size > 8 ? ' <span class="small muted">· as 8 com mais</span>' : ''}`, un.map(([f, n]) => [nomeFilial(f), n, `data-action="f1-ir-pend" data-filial="${esc(f)}"`, 'info']));
   }
 
   function cardReprocessar(r, s) {
@@ -615,7 +716,7 @@
   const temDecisao = (p) => !!(state.f1.decisoes[p.idOp] || {}).decisao;
   function chipsF1(r) {
     const k = r.kpis, com = r.pendencias.filter(temDecisao).length, s = state.f1;
-    const chips = [['todas', 'Todas', k.pendentes], ['nao_integrado', 'Não integrou', k.nao_integrado], ['nao_contabilizado', 'Fora do razão', k.nao_contabilizado], ['erro', 'Erro', k.erro], ['sem_dec', 'Sem decisão', r.pendencias.length - com], ['com_dec', 'Com decisão', com]];
+    const chips = [['todas', 'Todas', k.pendentes], ['sem_dec', 'Sem decisão', r.pendencias.length - com], ['com_dec', 'Decididas', com]];
     if (R.ativo) chips.push(['minhas', 'Minhas decisões', r.pendencias.filter((p) => minhaDecisao(s.decisoes[p.idOp])).length], ['ajuda', 'Preciso de ajuda', r.pendencias.filter((p) => temAjuda(s.decisoes[p.idOp])).length]);
     return chips.map(([v, t, n]) => `<button type="button" class="chip ${s.filtro === v ? 'on' : ''} ${v === 'sem_dec' ? 'chip-dec' : ''}" data-action="f1-filtro" data-v="${v}">${v === 'ajuda' ? '<span class="cv-ic aj" aria-hidden="true">?</span>' : ''}${esc(t)} · ${int(n)}</button>`).join('');
   }
@@ -626,12 +727,26 @@
     else if (s.filtro === 'com_dec') lista = lista.filter(temDecisao);
     else if (s.filtro === 'minhas') lista = lista.filter((p) => minhaDecisao(s.decisoes[p.idOp]));
     else if (s.filtro === 'ajuda') lista = lista.filter((p) => temAjuda(s.decisoes[p.idOp]));
-    else if (s.filtro !== 'todas') lista = lista.filter((p) => p.status === s.filtro);
+    if (s.sit) lista = lista.filter((p) => p.status === s.sit);
     if (s.filial) lista = lista.filter((p) => p.filial === s.filial);
     if (s.dia) lista = lista.filter((p) => p.dia === s.dia);
     if (s.busca) { const b = s.busca.toLowerCase(); lista = lista.filter((p) => [p.idOp, p.cobranca, p.aluno, p.nomeTipoOp, p.tipoOp, p.principCodLanc].join(' ').toLowerCase().includes(b)); }
     return lista;
   }
+  const VISAO_F1 = { sem_dec: 'Sem decisão', com_dec: 'Decididas', minhas: 'Minhas decisões', ajuda: 'Preciso de ajuda' };
+  // Filtros ativos, cada um com o x para tirar, e o "Limpar tudo".
+  function ativosF1(r) {
+    const s = state.f1, S = FAT.conferencia.STATUS, l = listaPend(r).length, at = [];
+    if (VISAO_F1[s.filtro]) at.push(['filtro', VISAO_F1[s.filtro]]);
+    if (s.sit) at.push(['sit', S[s.sit]]);
+    if (s.filial) at.push(['filial', nomeFilial(s.filial)]);
+    if (s.dia) at.push(['dia', dataBR(s.dia)]);
+    if (s.busca) at.push(['busca', `"${s.busca}"`]);
+    const conta = `<span class="conta">${int(l)} de ${int(r.pendencias.length)} pendência(s)</span>`;
+    if (!at.length) return conta;
+    return `<span class="small muted">Filtrando por</span>${at.map(([k, t]) => `<button type="button" class="chip f" data-action="f1-tirar" data-k="${k}" aria-label="Tirar o filtro ${esc(t)}">${esc(t)} <span aria-hidden="true">×</span></button>`).join('')}<button type="button" class="lnk" data-action="f1-limpar-filtros">Limpar tudo</button>${conta}`;
+  }
+  const densSeg = () => `<div class="seg dens-seg" role="group" aria-label="Densidade das tabelas"><button type="button" data-action="dens" data-v="conf" class="${state.dens === 'conf' ? 'on' : ''}">Confortável</button><button type="button" data-action="dens" data-v="comp" class="${state.dens === 'comp' ? 'on' : ''}">Compacta</button></div>`;
   // Barra da decisão em lote: aparece quando há pendência selecionada.
   function loteInner() {
     const s = state.f1, n = s.selec.size;
@@ -651,15 +766,18 @@
     const lista = listaPend(r), dec = podeDecidir(s), sel = s.selec;
     const todasSel = lista.length > 0 && lista.every((p) => sel.has(p.idOp));
     const LIM = 300;
-    return `<div class="card" id="sec-pend"><div class="card-head"><h2>Pendências</h2>${s.filial || s.dia ? `<span class="small muted">Filtrado em ${s.filial ? esc(nomeFilial(s.filial)) : 'todas as unidades'}${s.dia ? ' · ' + esc(dataBR(s.dia)) : ''}</span>` : ''}</div>` +
+    const k = r.kpis;
+    return `<div class="card" id="sec-pend"><div class="card-head"><h2>Pendências</h2>${r.pendencias.length ? densSeg() : ''}</div>` +
       (r.pendencias.length ? `
-      <div class="chips" id="chips-f1" style="margin-bottom:12px">${chipsF1(r)}</div>
-      <div class="row" style="margin-bottom:12px">
+      <div class="filtros2"><div class="chips" id="chips-f1" role="group" aria-label="Visões prontas">${chipsF1(r)}</div>
+      <div class="row">
+        <label class="fld grow">Buscar<input type="search" data-bind="f1.busca" value="${esc(s.busca)}" placeholder="ID, cobrança, aluno, tipo..."></label>
+        <label class="fld">Situação<select data-bind="f1.sit"><option value="">Todas</option>${[['nao_integrado', k.nao_integrado], ['nao_contabilizado', k.nao_contabilizado], ['erro', k.erro]].map(([v, n]) => `<option value="${v}" ${s.sit === v ? 'selected' : ''}>${esc(S[v])} (${int(n)})</option>`).join('')}</select></label>
         <label class="fld">Unidade<select data-bind="f1.filial"><option value="">Todas</option>${r.matriz.filiais.map((f) => `<option value="${esc(f)}" ${s.filial === f ? 'selected' : ''}>${esc(nomeFilial(f))}</option>`).join('')}</select></label>
         <label class="fld">Dia<select data-bind="f1.dia"><option value="">Todos</option>${r.matriz.dias.map((d) => `<option value="${esc(d)}" ${s.dia === d ? 'selected' : ''}>${esc(dataBR(d))}</option>`).join('')}</select></label>
-        <label class="fld" style="flex:1;min-width:200px">Buscar<input type="search" data-bind="f1.busca" value="${esc(s.busca)}" placeholder="ID, cobrança, aluno, tipo..."></label>
       </div>
-      <p class="small muted" style="margin-bottom:8px">${dec ? 'Marque a caixa da primeira coluna para decidir em lote. ' : ''}Clique na linha para ver a operação no painel ao lado.</p>
+      <div class="fl-ativos" id="ativos-f1">${ativosF1(r)}</div></div>
+      <p class="small muted" style="margin-bottom:8px">${dec ? 'Marque a caixa da primeira coluna para decidir em lote. ' : ''}Clique na linha para ver a operação no painel ao lado, com Anterior e Próximo.</p>
       <div class="tbl-wrap tbl-scroll"><table><thead><tr><th class="ck">${dec ? `<input type="checkbox" data-selall="1" ${todasSel ? 'checked' : ''} title="Selecionar todas do filtro" aria-label="Selecionar as ${int(lista.length)} pendências do filtro">` : ''}</th>${avalHead(s)}<th>Situação</th><th>Unidade</th><th>Dia</th><th>ID operação</th><th>Tipo de operação</th><th class="num">Valor</th><th>Decisão</th><th>Observação</th><th>Cobrança</th><th>PRINCIP_COD_LANC</th></tr></thead><tbody>
       ${lista.slice(0, LIM).map((p) => { const d = s.decisoes[p.idOp] || {}, on = sel.has(p.idOp); return `<tr class="clic ${classeAval('f1', 'p:' + p.idOp)} ${s.op === p.idOp ? 'op-on' : ''} ${on ? 'sel' : ''}" data-action="f1-op" data-id="${esc(p.idOp)}" data-pend="${esc(p.idOp)}"><td class="ck">${dec ? `<input type="checkbox" data-selop="${esc(p.idOp)}" ${on ? 'checked' : ''} aria-label="Selecionar a operação ${esc(p.idOp)}">` : ''}</td>${avalCells('f1', 'p:' + p.idOp)}
         <td>${pill(p.status === 'erro' ? 'bad' : p.status === 'nao_contabilizado' ? 'warn' : 'bad', S[p.status])}</td>
@@ -674,6 +792,15 @@
       <div class="box aberto"><div class="box-t">Resumo por tipo de operação</div><div class="tbl-wrap"><table><thead><tr><th>Situação</th><th>Tipo</th><th class="num">Qtd</th><th class="num">Valor</th></tr></thead><tbody>${r.porTipo.map((g) => `<tr><td>${esc(S[g.status])}</td><td>${esc(g.tipoOp)} · ${esc(g.nome)}</td><td class="num">${int(g.qtd)}</td><td class="num">${brl(g.valor)}</td></tr>`).join('')}</tbody></table></div></div>`
         : '<div class="empty">Nenhuma pendência.</div>') + '</div>';
   }
+  // Vizinho da operação aberta na lista filtrada; se ela saiu do filtro, segue a ordem da lista completa.
+  function vizinhoOp(d) {
+    const s = state.f1, r = s.res; if (!r || !s.op) return null;
+    const l = listaPend(r), i = l.findIndex((x) => x.idOp === s.op);
+    if (i >= 0) return l[i + d] || null;
+    const todas = r.pendencias, pos = new Map(todas.map((x, j) => [x.idOp, j])), j = pos.get(s.op);
+    if (j == null) return null;
+    return (d > 0 ? l.find((x) => pos.get(x.idOp) > j) : [...l].reverse().find((x) => pos.get(x.idOp) < j)) || null;
+  }
   // Painel lateral da operação: os campos do aval, a decisão, a observação e a navegação no filtro.
   function painelOp(r) {
     const s = state.f1, S = FAT.conferencia.STATUS, p = s.op && r.pendencias.find((x) => x.idOp === s.op);
@@ -681,7 +808,7 @@
     const it = itensAval('f1').find((i) => i.key === 'p:' + p.idOp);
     const campos = it ? it.campos.filter(([k]) => !/da executora$|^Decidido por$/.test(k)) : [];
     const d = s.decisoes[p.idOp] || {}, ok = podeDecidir(s), a = s.aval['p:' + p.idOp];
-    const l = listaPend(r), i = l.findIndex((x) => x.idOp === p.idOp);
+    const l = listaPend(r), i = l.findIndex((x) => x.idOp === p.idOp), ant = vizinhoOp(-1), prox = vizinhoOp(1);
     const corpo = dl(campos) + `<div class="dw-form">
         <label class="fld">Decisão<select data-dec="${esc(p.idOp)}" ${ok ? '' : 'disabled'}><option value="">Sem decisão</option>${DECISOES.map((o) => `<option ${d.decisao === o ? 'selected' : ''}>${o}</option>`).join('')}</select></label>
         <label class="fld">Observação<textarea data-obs="${esc(p.idOp)}" ${ok ? '' : 'disabled'} rows="3" placeholder="Opcional">${esc(d.obs || '')}</textarea></label>
@@ -689,7 +816,7 @@
         <p class="small muted">${ok ? 'Salvo sozinho, igual à tabela.' : 'As decisões ficam travadas enquanto a conferência está com a aprovadora ou depois da aprovação.'}</p></div>` +
       (a && a.ok ? `<div class="alert ${a.ok === 'sim' ? 'ok' : 'bad'}" style="margin-top:12px"><div><b>Aval da aprovadora: ${a.ok === 'sim' ? 'de acordo' : 'não de acordo'}</b>${esc(a.obs || '')}</div></div>` : '') +
       conversaHTML('f1', p.idOp);
-    const rodape = `<button type="button" class="btn ghost sm" data-action="f1-op-nav" data-d="-1" ${i > 0 ? '' : 'disabled'}>Anterior</button><button type="button" class="btn ghost sm" data-action="f1-op-nav" data-d="1" ${i >= 0 && i < l.length - 1 ? '' : 'disabled'}>Próximo</button>
+    const rodape = `<button type="button" class="btn ghost sm" data-action="f1-op-nav" data-d="-1" ${ant ? '' : 'disabled'}>Anterior</button><button type="button" class="btn ghost sm" data-action="f1-op-nav" data-d="1" ${prox ? '' : 'disabled'}>Próximo</button>
       <span class="small muted">${i >= 0 ? `${int(i + 1)} de ${int(l.length)} no filtro` : 'fora do filtro'}</span>
       <button type="button" class="btn ghost sm" data-action="f1-criar-regra" data-tipo="${esc(p.tipoOp)}" data-nome="${esc(p.nomeTipoOp)}" style="margin-left:auto">Criar regra</button>`;
     return painel('op-f1', `${p.tipoOp} · ${p.nomeTipoOp}`, `Operação ${esc(p.idOp)} · ${esc(S[p.status])} · ${esc(brl(p.valor))}`, corpo, rodape, 'f1-op-fechar');
@@ -898,9 +1025,8 @@
   function vFrente2() {
     const s = state.f2;
     const pronto = !!(s.reports.razao && s.reports.razao.rows && s.reports.baseAlunos && s.reports.baseAlunos.rows);
-    let html = cabecalho('Frente 2', 'Resumo de Tópicos',
-      'Abertura da receita por unidade, tipo de aluno (pagante, ProUni, FIES) e semestre, a partir da mesma base: razão do Protheus classificado por tópico e base de alunos do BI.',
-      botaoNova('f2'));
+    let html = cabConf('f2', 'Resumo de Tópicos',
+      'Abertura da receita por unidade, tipo de aluno (pagante, ProUni, FIES) e semestre, a partir da mesma base: razão do Protheus classificado por tópico e base de alunos do BI.');
     const upInner = `<div class="row" style="margin-bottom:16px"><label class="fld">Competência<input type="month" data-bind="f2.competencia" value="${esc(s.competencia)}"></label>
       ${state.f1.reports.razao && state.f1.reports.razao.rows && !(s.reports.razao && s.reports.razao.rows) ? '<button class="btn ghost" data-action="f2-usar-razao">Usar o razão já carregado na Frente 1</button>' : ''}</div>
       <div class="drop" role="button" tabindex="0" data-action="upload" data-alvo="f2">${iconeUpload}
@@ -910,12 +1036,11 @@
       <div class="btns" style="margin-top:16px"><button class="btn" data-action="f2-processar" ${pronto ? '' : 'disabled'}>Gerar resumo</button>
       ${Object.keys(s.reports).length ? '<button class="btn ghost" data-action="f2-limpar">Limpar arquivos</button>' : ''}</div>`;
     const resumoArq = `${F2_ARQS.filter(([t]) => s.reports[t]).length} bases · ${compBR(s.competencia)}${s.conf ? ' · processado por ' + esc(s.conf.criado_por) + ' em ' + esc(s.conf.criado_em) : ''}`;
-    if (!s.res) return html + cardUpload('Bases do mês', s, upInner, resumoArq) + comoFazerSolto('f2');
+    if (!s.res) return html + cardUpload('Bases do mês', s, upInner, resumoArq);
     FAT.resumo.completar(s.res);
     const r = s.res, T = FAT.resumo.T, tg = r.totalGeral, aba = abaAtual('f2');
     const difs = difsF2(r);
     const ex = r.excecoes;
-    html += navFrente('f2');
 
     const fl = cardFluxo('f2', s, [['f2-export', 'Resumo completo (Excel)']]);
     if (aba === 'aprov') return html + blocoAprovacao('f2') + fl.aprov + tramiteLinha('f2');
@@ -943,7 +1068,9 @@
         ${kpi('Check razão x resumo', difs.length ? int(difs.length) + ' unidade(s)' : 'OK', difs.length ? 'com diferença' : 'faturamento e alunos batem', difs.length ? 'bad' : 'ok')}
       </div>
       ${difs.length ? `<div class="alert bad" style="margin-bottom:0"><div><b>Diferença entre resumo e razão/BI.</b>${difs.map((u) => esc(u.unidade)).join(', ')}. Veja o check e as exceções.</div><button type="button" class="btn sm" data-action="aba" data-fr="f2" data-v="chk" style="margin-left:auto">Ver o check</button></div>`
-        : '<div class="alert ok" style="margin-bottom:0"><div><b>Check fechado.</b>O faturamento de cada unidade bate com o razão e a quantidade de alunos bate com o BI.</div></div>'}</div>`;
+        : '<div class="alert ok" style="margin-bottom:0"><div><b>Check fechado.</b>O faturamento de cada unidade bate com o razão e a quantidade de alunos bate com o BI.</div></div>'}
+      <div class="g2" style="margin-top:16px">${barras('Faturamento por unidade <span class="small muted">· clique para abrir o detalhe</span>', r.consolidado.map((c) => [c.unidade, Math.abs(c[T.FAT] || 0), `data-action="f2-ir-unidade" data-u="${esc(c.unidade)}"`, difs.includes(r.unidades.find((u) => u.unidade === c.unidade)) ? 'bad' : 'info', brl(Math.abs(c[T.FAT] || 0))]).sort((a, b) => b[1] - a[1]))}
+        ${barras('Alunos por unidade (BI) <span class="small muted">· clique para abrir o detalhe</span>', r.consolidado.map((c) => [c.unidade, c.qtd || 0, `data-action="f2-ir-unidade" data-u="${esc(c.unidade)}"`, 'info']).sort((a, b) => b[1] - a[1]))}</div></div>`;
     html += subAbas('f2', [['cons', 'Consolidado'], ['det', 'Detalhe por unidade']], sub);
     if (sub === 'cons') {
       const principais = r.topicos.filter((t) => r.topicos.slice().sort((a, b) => Math.abs(tg[b] || 0) - Math.abs(tg[a] || 0)).slice(0, 5).includes(t));
@@ -1347,7 +1474,7 @@
     overlay('Conferindo Lyceum x Integração x Razão...'); await pausa();
     try {
       s.res = FAT.conferencia.run({ integracao: s.reports.integracao.rows, mov: s.reports.movLyceum.rows, razao: s.reports.razao.rows, rotina: s.rotina, config });
-      s.decisoes = {}; s.aval = {}; s.sel = ''; s.avalFiltro = 'todos'; s.avalBusca = ''; s.fluxo = fluxoNovo(); s.valCheck = false; s.valObs = ''; s.filtro = 'todas'; s.filial = ''; s.dia = ''; s.busca = ''; s.aba = null; s.sub = null; s.selec = new Set(); s.op = '';
+      s.decisoes = {}; s.aval = {}; s.sel = ''; s.avalFiltro = 'todos'; s.avalBusca = ''; s.fluxo = fluxoNovo(); s.valCheck = false; s.valObs = ''; s.filtro = 'todas'; s.sit = ''; s.filial = ''; s.dia = ''; s.busca = ''; s.aba = null; s.sub = null; s.selec = new Set(); s.op = '';
     } catch (e) { console.error(e); toast('Erro ao processar: ' + e.message); }
     if (R.ativo && s.res) await gravarConferencia('f1', F1_ARQS);
     overlay(null); render();
@@ -1478,7 +1605,21 @@
       case 'f1-processar': processarF1(); break;
       case 'f1-limpar': f1.reports = {}; if (!R.ativo) f1.res = null; render(); break;
       case 'f1-filtro': f1.filtro = el.dataset.v; render(); break;
-      case 'f1-cel': f1.filial = el.dataset.f; f1.dia = el.dataset.d; f1.filtro = 'todas'; f1.busca = ''; irAba('f1', 'pend'); render(); document.getElementById('sec-pend')?.scrollIntoView({ block: 'start' }); break;
+      case 'f1-tirar': f1[el.dataset.k] = el.dataset.k === 'filtro' ? 'todas' : ''; render(); break;
+      case 'f1-limpar-filtros': f1.filtro = 'todas'; f1.sit = ''; f1.filial = ''; f1.dia = ''; f1.busca = ''; render(); break;
+      case 'f1-ir-pend': f1.filtro = 'todas'; f1.sit = el.dataset.sit || ''; f1.filial = el.dataset.filial || ''; f1.dia = ''; f1.busca = ''; irAba('f1', 'pend'); render(); document.getElementById('sec-pend')?.scrollIntoView({ block: 'start' }); break;
+      case 'f1-proxima': {
+        const p = f1.res && f1.res.pendencias.find((x) => !temDecisao(x));
+        if (!p) { toast('Todas as pendências já têm decisão.'); break; }
+        f1.filtro = 'sem_dec'; f1.sit = ''; f1.filial = ''; f1.dia = ''; f1.busca = ''; f1.op = p.idOp; irAba('f1', 'pend'); render();
+        const tr = document.querySelector(`tr[data-id="${CSS.escape(p.idOp)}"]`); if (tr) tr.scrollIntoView({ block: 'center' });
+        const sel = document.querySelector(`#op-f1 select[data-dec]`); if (sel) sel.focus({ preventScroll: true });
+        break;
+      }
+      case 'f1-comecar': { const q = el.dataset.v; if (novaConferencia('f1')) { f1.rotina = q; f1.pedido = null; history.replaceState(null, '', '#frente1/' + (q === 'Baixa' ? 'bx' : 'fat')); render(); window.scrollTo(0, 0); toast(`Nova conferência de ${ROT_NOME(q)}: escolha a competência e suba os relatórios.`); } break; }
+      case 'f2-ir-unidade': f2.unidade = el.dataset.u; irAba('f2', 'visao', 'det'); render(); document.getElementById('sec-det')?.scrollIntoView({ block: 'start' }); break;
+      case 'dens': state.dens = el.dataset.v === 'comp' ? 'comp' : 'conf'; gravarPref('fat.dens', state.dens); render(); break;
+      case 'f1-cel': f1.filial = el.dataset.f; f1.dia = el.dataset.d; f1.filtro = 'todas'; f1.sit = ''; f1.busca = ''; irAba('f1', 'pend'); render(); document.getElementById('sec-pend')?.scrollIntoView({ block: 'start' }); break;
       case 'conv-ajuda': { const fr = el.dataset.fr, k = el.dataset.k; conversar(fr, k, { ajuda: { [k]: !temAjuda(itemDec(fr, k)) } }); break; }
       case 'conv-enviar': { const fr = el.dataset.fr, k = el.dataset.k, tx = document.querySelector(`textarea[data-convtx="${CSS.escape(fr + '|' + k)}"]`), t = tx ? tx.value.trim() : '';
         if (!t) { toast('Escreva o comentário antes de enviar.'); if (tx) tx.focus(); break; }
@@ -1486,7 +1627,7 @@
       case 'conv-remover': { const fr = el.dataset.fr, k = el.dataset.k; if (confirm('Remover este comentário?')) conversar(fr, k, { comentarios: { [k]: { remover: el.dataset.id } } }); break; }
       case 'f1-op': { if (ev.target.closest('input, select, textarea, button, a, label')) break; f1.op = f1.op === el.dataset.id ? '' : el.dataset.id; render(); break; }
       case 'f1-op-fechar': f1.op = ''; render(); break;
-      case 'f1-op-nav': { const l = listaPend(f1.res), i = l.findIndex((p) => p.idOp === f1.op), n = l[i + Number(el.dataset.d)]; if (n) { f1.op = n.idOp; render(); const tr = document.querySelector(`tr[data-id="${CSS.escape(n.idOp)}"]`); if (tr) tr.scrollIntoView({ block: 'nearest' }); } break; }
+      case 'f1-op-nav': { const n = vizinhoOp(Number(el.dataset.d)); if (n) { f1.op = n.idOp; render(); const tr = document.querySelector(`tr[data-id="${CSS.escape(n.idOp)}"]`); if (tr) tr.scrollIntoView({ block: 'nearest' }); } break; }
       case 'f1-criar-regra': rg.aba = 'regras'; rg.edit = -1; rg.ver = null; rg.novaBase = { tipo: el.dataset.tipo, nome: el.dataset.nome }; f1.op = ''; location.hash = '#regras'; break;
       case 'f1-lote-limpar': f1.selec.clear(); render(); break;
       case 'f1-lote-aplicar': {
@@ -1509,7 +1650,7 @@
       case 'regra-fechar': rg.ver = null; render(); break;
       case 'regra-rot': rg.rotinaFiltro = el.dataset.v; render(); break;
       case 'tipo-f': rg.tipoF = el.dataset.v; render(); break;
-      case 'f1-ver-sem-dec': f1.filtro = 'sem_dec'; f1.filial = ''; f1.dia = ''; f1.busca = ''; irAba('f1', 'pend'); render(); document.getElementById('sec-pend')?.scrollIntoView({ block: 'start' }); break;
+      case 'f1-ver-sem-dec': f1.filtro = 'sem_dec'; f1.sit = ''; f1.filial = ''; f1.dia = ''; f1.busca = ''; irAba('f1', 'pend'); render(); document.getElementById('sec-pend')?.scrollIntoView({ block: 'start' }); break;
       case 'f1-importar-tabelas': {
         if (f1.reports.tipoOperacao) config.tiposOperacao = f1.reports.tipoOperacao.rows.filter((t) => t.codigo);
         if (f1.reports.regra) {
@@ -1535,7 +1676,7 @@
       case 'aval-set': marcarAval(el.dataset.fr, el.dataset.v); break;
       case 'aval-nav': moverSel(el.dataset.fr, +el.dataset.d); break;
       case 'aval-filtro': state[el.dataset.fr].avalFiltro = el.dataset.v; state[el.dataset.fr].sel = ''; atualizaAval(el.dataset.fr); break;
-      case 'fila-ver': state.filaVer = el.dataset.v; render(); break;
+      case 'fila-ver': { const b = document.getElementById('bloco-' + (el.dataset.v === 'minha' ? 'vez' : 'outros')); if (b) b.scrollIntoView({ behavior: 'smooth', block: 'start' }); break; }
       case 'sync': irPara(); break;
       case 'usr-ok': R.novaSenha = null; render(); break;
       case 'usr-criar': (async () => {
@@ -1564,12 +1705,12 @@
       case 'f2-usar-razao': f2.reports.razao = f1.reports.razao; render(); break;
       case 'f2-processar': processarF2(); break;
       case 'f2-limpar': f2.reports = {}; if (!R.ativo) f2.res = null; render(); break;
-      case 'aba': { irAba(el.dataset.fr, el.dataset.v); render(); const b = document.querySelector('.etapas'); if (b && b.getBoundingClientRect().top < 52) window.scrollTo(0, Math.max(0, window.scrollY + b.getBoundingClientRect().top - 62)); break; }
+      case 'aba': { irAba(el.dataset.fr, el.dataset.v); render(); const b = document.getElementById('abas-' + el.dataset.fr) || document.querySelector('.etapas'); if (b && b.getBoundingClientRect().top < 52) window.scrollTo(0, Math.max(0, window.scrollY + b.getBoundingClientRect().top - 62)); break; }
       case 'sub': { const fr = el.dataset.fr; irAba(fr, abaAtual(fr), el.dataset.v); render(); break; }
       case 'f2-colunas': f2.colunas = el.dataset.v; render(); break;
       case 'f2-bloco': f2.bloco = el.dataset.v; render(); break;
       case 'f2-export': FAT.exportar.resumo(FAT.resumo.completar(f2.res), { competencia: f2.competencia, validadoPor: f2.fluxo.aprovacao && f2.fluxo.aprovacao.por, validadoEm: f2.fluxo.aprovacao && f2.fluxo.aprovacao.em, aval: f2.aval, avalItens: itensAval('f2') }); break;
-      case 'cfg-aba': rg.aba = el.dataset.v; rg.edit = null; render(); break;
+      case 'cfg-aba': rg.aba = el.dataset.v; rg.edit = null; history.replaceState(null, '', '#regras/' + rg.aba); render(); break;
       case 'cfg-exportar': baixarJSON(config, 'parametros-portal-fat.json'); break;
       case 'cfg-importar': $json.value = ''; $json.click(); break;
       case 'cfg-reset': if (confirm(R.ativo ? 'Restaurar todos os parâmetros para o padrão? As alterações feitas no portal serão perdidas para todo mundo.' : 'Restaurar todos os parâmetros para o padrão? As alterações feitas neste navegador serão perdidas.')) { config = R.ativo ? FAT.store.clone(FAT.DEFAULT_CONFIG) : FAT.store.resetConfig(); if (R.ativo) salvarConfig(); toast('Parâmetros restaurados.'); render(); } break;
