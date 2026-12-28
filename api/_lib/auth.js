@@ -6,7 +6,7 @@ const { um } = require('./db');
 const COOKIE = 'fat_sessao';
 const DURACAO = 12 * 3600; // 12 horas
 const PAPEIS = ['admin', 'executora', 'aprovadora', 'ambos'];
-// O que cada perfil pode: 'ambos' executa e aprova (inclusive a própria conferência, se o parâmetro deixar).
+// O que cada perfil pode. Sem etapa de aprovação, 'executora' e 'ambos' fazem o mesmo e 'aprovadora' só consulta e comenta.
 const PODE = { executora: ['admin', 'executora', 'ambos'], aprovadora: ['admin', 'aprovadora', 'ambos'], admin: ['admin'] };
 const pode = (u, acao) => (PODE[acao] || []).includes(u.papel);
 

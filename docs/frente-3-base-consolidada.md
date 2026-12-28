@@ -11,6 +11,8 @@ Primeira versão, feita com o que se sabia em 28/12/2026. O motor fica em `js/co
 
 Tudo roda no navegador. Nenhum dado de aluno vai para o servidor ou para o banco, e a base se perde ao fechar a página. Só as regras (contas e opções) ficam salvas, junto com os outros parâmetros.
 
+O andamento é o mesmo das outras frentes: Arquivos, Conferência e Relatório final. A diferença é que aqui não há o botão "Concluir conferência": como nada é gravado, a frente não trava as respostas nem entra no Histórico.
+
 ## Regras
 
 **Conta contábil.** Tabela editável em Regras e parâmetros, com os campos tipo, período, tipo de bolsa calculado, tipo de bolsa, código do lançamento e categoria do curso. Campo em branco vale para qualquer valor. Ganha a regra mais específica e, no empate, a primeira da lista. A tabela inicial saiu dos lançamentos automáticos de janeiro a setembro de 2026. As regras com menos de 95% de repetição nesse período estão marcadas "Conferir": a conta sai preenchida e a cobrança entra nas exceções. Só com tipo, bolsa calculada e tipo de bolsa, o acerto em outubro era de 98,94%. Com código, ano anterior e categoria, foi para 99,63%.
@@ -74,11 +76,11 @@ Perguntas novas, que apareceram na medição:
 
 O cruzamento com a prefeitura também ficou fora desta versão.
 
-## O que falta decidir para gravar e aprovar
+## O que falta decidir para gravar e concluir
 
 - **Acesso:** quem pode ver a base, que tem nome e número de aluno.
 - **Prazo de guarda:** por quanto tempo fica guardada e quem apaga.
 - **O que gravar:** a base inteira ou só os totais, as exceções e as respostas. A segunda opção guarda menos dado pessoal, mas ainda guarda o das exceções.
-- **Aprovação:** quem aprova e se o aval é por exceção, por classificação ou por unidade.
+- **Conclusão:** quando a base for gravada, usar o mesmo "Concluir conferência" das Frentes 1 e 2 e decidir se dá para concluir com exceções em aberto.
 - **Acúmulo do ano:** começar pela planilha de 2026 já classificada ou processar mês a mês. O arquivo do ano tem mais de 300 mil linhas e não abre bem no navegador, então precisa de outro caminho de carga.
 - **Auditoria:** a base de 2026 é esperada por volta de 15/01, e a carga ainda não foi decidida.

@@ -47,6 +47,10 @@
     const razaoFat = {};
     const excecoes = { semAluno: [], foraUnidade: [], contasSemTopico: [] };
     const semTopico = new Map();
+    // Composição: de quais contas vem cada valor. comp[unidade] = Map('tipo|série|conta' -> { v, q })
+    const comp = {}, contasUsadas = {};
+    unidades.forEach((u) => { comp[u.nome] = new Map(); });
+    const somaComp = (un, tipo, serie, conta, v, q) => { const k = tipo + '|' + serie + '|' + conta, g = comp[un].get(k) || { v: 0, q: 0 }; g.v += v; g.q += q; comp[un].set(k, g); };
     unidades.forEach((u) => { acc[u.nome] = {}; TIPOS_ALUNO.forEach((t) => (acc[u.nome][t] = {})); razaoFat[u.nome] = 0; });
 
     for (const rz of razao) {
@@ -76,6 +80,7 @@
       const s = al.serie || 0;
       bloco[s] = bloco[s] || zero(topicos);
       bloco[s][topico] += rz.movimento;
+      somaComp(u.nome, al.tipo, s, rz.conta, rz.movimento, 1); contasUsadas[rz.conta] = topico;
     }
 
     // Quantidade de alunos ativos (BI) por unidade x tipo x série
@@ -120,6 +125,7 @@
           topicos.forEach((k) => { bl[para][k] += v[k] || 0; });
           realocacoes.push({ unidade: u.nome, tipo: t, de: s, para, valor: topicos.reduce((a, k) => a + (v[k] || 0), 0), faturamento: v[T.FAT] || 0 });
           delete bl[s];
+          [...comp[u.nome].entries()].forEach(([ch, g]) => { const [ct, cs, conta] = ch.split('|'); if (ct === t && +cs === s) { comp[u.nome].delete(ch); somaComp(u.nome, t, para, conta, g.v, g.q); } });
         });
       }));
     }
@@ -181,7 +187,9 @@
     totalGeral.ticket = totalGeral.qtd ? totalGeral[T.FAT] / totalGeral.qtd : 0;
     totalGeral.ticketLiquido = totalGeral.qtd ? topicos.reduce((a, k) => a + totalGeral[k], 0) / totalGeral.qtd : 0;
 
-    return { topicos, unidades: resultado, consolidado, totalGeral, excecoes, realocacoes, ajustesAplicados };
+    const composicao = {};
+    unidades.forEach((u) => { composicao[u.nome] = [...comp[u.nome].entries()].map(([ch, g]) => { const [t, s, conta] = ch.split('|'); return [t, +s, conta, Math.round(g.v * 100) / 100, g.q]; }); });
+    return { topicos, unidades: resultado, consolidado, totalGeral, excecoes, realocacoes, ajustesAplicados, composicao, contasUsadas };
   }
 
   // Quadro "SEMESTRE / Total Alunos / Ticket Bruto / Receita Bruta / Ticket Líquido / Receita Líquida" das abas de unidade:
@@ -217,5 +225,42 @@
     return res;
   }
 
-  FAT.resumo = { run, completar, TIPOS_ALUNO, T };
+  // Contas que formam um valor do resumo. Sem unidade soma todas; tipo e série são opcionais.
+  // Volta null quando o resultado foi gravado antes da versão 2.2 (sem a composição).
+  function contasDe(res, { unidade, topico, tipo, serie }) {
+    if (!res.composicao) return null;
+    const m = new Map();
+    Object.entries(res.composicao).forEach(([un, linhas]) => {
+      if (unidade && un !== unidade) return;
+      linhas.forEach(([t, s, conta, v, q]) => {
+        if (res.contasUsadas[conta] !== topico || (tipo && t !== tipo) || (serie != null && s !== serie)) return;
+        const g = m.get(conta) || { conta, valor: 0, qtd: 0 }; g.valor += v; g.qtd += q; m.set(conta, g);
+      });
+    });
+    return [...m.values()].sort((a, b) => Math.abs(b.valor) - Math.abs(a.valor));
+  }
+
+  // Lançamentos sem aluno classificado, separados no que já se sabe explicar e no que precisa de alguém:
+  //   vestibular: conta de taxa de matrícula/vestibular, que não tem aluno no BI (agrupado por unidade e conta);
+  //   zerados: o RA soma zero na unidade, juntando todas as contas dele;
+  //   pendentes: o resto.
+  function separarSemAluno(lista) {
+    const vest = new Map(), porRa = new Map(), pendentes = [];
+    const add = (g, x) => { g.qtd++; if (x.movimento < 0) g.creditos += x.movimento; else g.debitos += x.movimento; g.saldo += x.movimento; };
+    (lista || []).forEach((x) => {
+      if (x.topico === T.TXMAT) {
+        const k = x.unidade + '|' + x.conta, g = vest.get(k) || { unidade: x.unidade, conta: x.conta, qtd: 0, creditos: 0, debitos: 0, saldo: 0 };
+        add(g, x); vest.set(k, g); return;
+      }
+      if (!x.ra) { pendentes.push(x); return; }
+      const k = x.unidade + '|' + x.ra, g = porRa.get(k) || { unidade: x.unidade, ra: x.ra, qtd: 0, creditos: 0, debitos: 0, saldo: 0, itens: [] };
+      add(g, x); g.itens.push(x); porRa.set(k, g);
+    });
+    const zerados = [];
+    porRa.forEach((g) => { if (g.qtd > 1 && Math.abs(g.saldo) < 0.005) zerados.push(g); else pendentes.push(...g.itens); });
+    const soma = (l, k) => l.reduce((a, g) => a + g[k], 0), vs = [...vest.values()].sort((a, b) => b.qtd - a.qtd);
+    return { vestibular: vs, qtdVestibular: soma(vs, 'qtd'), valorVestibular: soma(vs, 'saldo'), zerados: zerados.sort((a, b) => b.debitos - a.debitos), qtdZerados: soma(zerados, 'qtd'), pendentes, valorPendentes: soma(pendentes, 'movimento') };
+  }
+
+  FAT.resumo = { run, completar, contasDe, separarSemAluno, TIPOS_ALUNO, T };
 })(typeof window !== 'undefined' ? window : globalThis);

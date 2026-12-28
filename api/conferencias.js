@@ -2,8 +2,8 @@
 //   GET ?atual=1          -> { f1, f2 } conferência atual de cada frente
 //   GET ?id=              -> uma conferência
 //   POST { frente, rotina, competencia, resultado, arquivos }  (executora) -> nova conferência em conferência
-//   PATCH ?id= { decisoes?, aval?, ajuda?, comentarios? }  -> grava só as chaves enviadas e devolve os itens mexidos
-//     decisoes    { [idOp]: { decisao, obs } | null }   executora, em rascunho ou devolvido (null limpa a decisão, mantém a conversa)
+//   PATCH ?id= { decisoes?, ajuda?, comentarios? }  -> grava só as chaves enviadas e devolve os itens mexidos
+//     decisoes    { [idOp]: { decisao, obs } | null }   quem executa, enquanto não foi concluída (null limpa a decisão, mantém a conversa)
 //     ajuda       { [chave]: true | false }             qualquer pessoa logada ("Preciso de ajuda")
 //     comentarios { [chave]: "texto" | { texto } | { remover: id } }  qualquer pessoa logada (remover: só quem escreveu ou admin)
 //   Formato gravado por item em conferencias.decisoes: ver docs/decisoes-conversa.md
@@ -11,7 +11,7 @@ const crypto = require('crypto');
 const { rota, corpo, query, Erro, agoraBR } = require('./_lib/http');
 const { q, um, tx } = require('./_lib/db');
 const { usuario, pode } = require('./_lib/auth');
-const { paraTela, json, SELECT_CONF, itensAval, exigeAprovadorDiferente } = require('./_lib/conf');
+const { paraTela, json, SELECT_CONF, itensAval, ABERTAS } = require('./_lib/conf');
 
 const FRENTES = ['f1', 'f2'];
 const LIMITE = 3.5 * 1024 * 1024;
@@ -20,14 +20,6 @@ async function atual(frente) {
   return paraTela(await um(`${SELECT_CONF} WHERE c.frente = ? AND c.status <> 'descartada' ORDER BY c.criado_em DESC, c.seq DESC LIMIT 1`, [frente]));
 }
 
-function mesclar(base, delta, validar) {
-  Object.entries(delta || {}).forEach(([k, v]) => {
-    if (typeof k !== 'string' || k.length > 200) throw new Erro(400, 'Chave inválida.');
-    if (v === null) delete base[k];
-    else base[k] = validar(v);
-  });
-  return base;
-}
 const texto = (s, max) => String(s == null ? '' : s).slice(0, max);
 const DECISOES = ['', 'Reprocessar', 'Justificar', 'Criar regra', 'Abrir chamado'];
 const MAX_COMENTARIOS = 200;
@@ -61,25 +53,21 @@ module.exports = rota({
     const id = crypto.randomUUID();
 
     await tx(async (t) => {
-      const aberta = await t.um("SELECT id, status FROM conferencias WHERE frente = ? AND status = 'em_aprovacao' LIMIT 1 FOR UPDATE", [b.frente]);
-      if (aberta) throw new Erro(409, 'Esta frente está com a aprovadora. Espere a aprovação ou a devolução antes de processar de novo.');
-      // Se havia uma devolução da mesma competência, a nova conferência herda o trâmite e o aval (do que ainda existe).
-      const dev = await t.um("SELECT * FROM conferencias WHERE frente = ? AND status = 'devolvido' AND competencia = ? AND (rotina <=> ?) ORDER BY criado_em DESC LIMIT 1 FOR UPDATE", [b.frente, b.competencia, rotina]);
-      let fluxo = { envio: null, aprovacao: null, devolucao: null, tramite: [] }, status = 'rascunho', aval = {}, decisoes = {}, aprovador = null;
+      // Processar de novo a mesma rotina e competência mantém as decisões, a conversa e o trâmite dos itens que continuam.
+      const dev = await t.um("SELECT * FROM conferencias WHERE frente = ? AND status IN ('rascunho', 'em_aprovacao', 'devolvido') AND competencia = ? AND (rotina <=> ?) ORDER BY criado_em DESC, seq DESC LIMIT 1 FOR UPDATE", [b.frente, b.competencia, rotina]);
+      let fluxo = { tramite: [] }, aval = {}, decisoes = {};
       if (dev) {
         fluxo = json(dev.fluxo, fluxo);
         fluxo.tramite = (fluxo.tramite || []).concat([{ acao: 'Reprocessado com novos arquivos', por: u.nome, em: new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }) }]);
-        status = 'devolvido';
         const chaves = new Set(itensAval(b.frente, b.resultado).map((i) => i.key));
         Object.entries(json(dev.aval, {})).forEach(([k, v]) => { if (chaves.has(k)) aval[k] = v; });
         const ids = new Set((b.resultado.pendencias || []).map((p) => p.idOp));
         // Decisões e conversa seguem para os itens que ainda existem (pendências por idOp, ou chaves do aval).
         Object.entries(json(dev.decisoes, {})).forEach(([k, v]) => { if (ids.has(k) || chaves.has(k)) decisoes[k] = v; });
-        aprovador = dev.aprovador_previsto;
       }
-      await t.q("UPDATE conferencias SET status = 'descartada' WHERE frente = ? AND status IN ('rascunho', 'devolvido')", [b.frente]);
-      await t.q('INSERT INTO conferencias (id, frente, rotina, competencia, status, resultado, arquivos, decisoes, aval, fluxo, aprovador_previsto, criado_por) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        [id, b.frente, rotina, b.competencia, status, resultado, arquivos, JSON.stringify(decisoes), JSON.stringify(aval), JSON.stringify(fluxo), aprovador, u.id]);
+      await t.q("UPDATE conferencias SET status = 'descartada' WHERE frente = ? AND status IN ('rascunho', 'em_aprovacao', 'devolvido')", [b.frente]);
+      await t.q("INSERT INTO conferencias (id, frente, rotina, competencia, status, resultado, arquivos, decisoes, aval, fluxo, criado_por) VALUES (?, ?, ?, ?, 'rascunho', ?, ?, ?, ?, ?, ?)",
+        [id, b.frente, rotina, b.competencia, resultado, arquivos, JSON.stringify(decisoes), JSON.stringify(aval), JSON.stringify(fluxo), u.id]);
     });
     return paraTela(await um(`${SELECT_CONF} WHERE c.id = ?`, [id]));
   },
@@ -89,14 +77,14 @@ module.exports = rota({
     const id = String(query(req).id || '');
     const b = await corpo(req);
     return tx(async (t) => {
-      const c = await t.um('SELECT id, status, decisoes, aval, fluxo FROM conferencias WHERE id = ? FOR UPDATE', [id]);
+      const c = await t.um('SELECT id, status, decisoes FROM conferencias WHERE id = ? FOR UPDATE', [id]);
       if (!c) throw new Erro(404, 'Conferência não encontrada.');
       const sets = [], vals = [];
       const dec = json(c.decisoes, {}), mexidos = new Set();
       const item = (k) => { mexidos.add(chave(k)); const d = dec[k] && typeof dec[k] === 'object' ? dec[k] : {}; dec[k] = d; return d; };
       if (b.decisoes) {
         if (!pode(u, 'executora')) throw new Erro(403, 'Seu perfil não registra decisões.');
-        if (!['rascunho', 'devolvido'].includes(c.status)) throw new Erro(409, 'As decisões ficam travadas enquanto a conferência está com a aprovadora ou depois de aprovada.');
+        if (!ABERTAS.includes(c.status)) throw new Erro(409, 'As decisões ficam travadas depois que a conferência é concluída.');
         Object.entries(b.decisoes).forEach(([k, v]) => {
           const d = item(k);
           if (v === null) { ['decisao', 'obs', 'por', 'usuario_id', 'em'].forEach((f) => delete d[f]); return; }
@@ -134,18 +122,6 @@ module.exports = rota({
       if (mexidos.size) {
         mexidos.forEach((k) => { if (vazio(dec[k])) delete dec[k]; });
         sets.push('decisoes = ?'); vals.push(JSON.stringify(dec));
-      }
-      if (b.aval) {
-        if (!pode(u, 'aprovadora')) throw new Erro(403, 'Seu perfil não dá aval.');
-        if (c.status !== 'em_aprovacao') throw new Erro(409, 'O aval só pode ser dado enquanto a conferência está em aprovação.');
-        const env = (json(c.fluxo, {}).envio || {});
-        if (u.papel !== 'admin' && env.usuario_id === u.id && (await exigeAprovadorDiferente(t))) throw new Erro(403, 'Pelos parâmetros, quem enviou a conferência não pode dar o aval nela.');
-        const a = mesclar(json(c.aval, {}), b.aval, (v) => {
-          const ok = texto(v.ok, 3);
-          if (!['', 'sim', 'nao'].includes(ok)) throw new Erro(400, 'Aval inválido.');
-          return { ok, obs: texto(v.obs, 1000) };
-        });
-        sets.push('aval = ?'); vals.push(JSON.stringify(a));
       }
       if (!sets.length) throw new Erro(400, 'Nada para gravar.');
       await t.q(`UPDATE conferencias SET ${sets.join(', ')}, versao = versao + 1 WHERE id = ?`, [...vals, id]);

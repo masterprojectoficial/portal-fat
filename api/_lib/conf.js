@@ -1,4 +1,4 @@
-// Regras da conferência no servidor: itens que precisam de aval, texto do resultado e leitura das linhas.
+// Regras da conferência no servidor: chaves dos itens, texto do resultado e leitura das linhas.
 const { dataHoraBR } = require('./http');
 
 const NOME_FRENTE = { f1: 'Conferência da Integração', f2: 'Resumo de Tópicos' };
@@ -6,7 +6,10 @@ const int = (n) => Number(n || 0).toLocaleString('pt-BR');
 const dataBR = (iso) => (iso ? String(iso).slice(0, 10).split('-').reverse().join('/') : '');
 const json = (s, padrao) => { if (s == null || s === '') return padrao; try { return JSON.parse(s); } catch (e) { return padrao; } };
 
-// Mesma lista de itens que a tela usa (js/app.js > itensAval): a aprovação só passa com todos "de acordo".
+// Situações em que ainda dá para decidir e concluir. As duas últimas são de antes da versão 2.2, quando havia aprovação.
+const ABERTAS = ['rascunho', 'em_aprovacao', 'devolvido'];
+
+// Mesma lista de itens que a tela usa (js/app.js > itensAval): a conversa e o aval antigo usam estas chaves.
 function itensAval(frente, res) {
   if (!res) return [];
   if (frente === 'f1') {
@@ -18,17 +21,6 @@ function itensAval(frente, res) {
     ];
   }
   return (res.consolidado || []).map((u) => ({ key: 'u:' + u.unidade, label: 'Unidade ' + u.unidade }));
-}
-
-function contagemAval(frente, res, aval) {
-  const c = { total: 0, sim: 0, nao: 0, sem: 0, desacordos: [] };
-  itensAval(frente, res).forEach((i) => {
-    c.total++;
-    const a = (aval || {})[i.key] || {};
-    if (a.ok === 'sim') c.sim++;
-    else if (a.ok === 'nao') { c.nao++; c.desacordos.push({ ...i, obs: a.obs || '' }); } else c.sem++;
-  });
-  return c;
 }
 
 function resultadoTexto(frente, res, decisoes) {
@@ -52,12 +44,6 @@ function paraTela(r) {
   };
 }
 
-// Parâmetro exigirAprovadorDiferente (padrão: desligado): quando ligado, quem envia não aprova a própria conferência.
-async function exigeAprovadorDiferente(t) {
-  const r = await t.um('SELECT config FROM parametros WHERE id = 1');
-  return !!(r && json(r.config, {}).exigirAprovadorDiferente);
-}
-
 const SELECT_CONF = `SELECT c.*, u.nome AS criado_por_nome FROM conferencias c LEFT JOIN usuarios u ON u.id = c.criado_por`;
 
-module.exports = { exigeAprovadorDiferente, NOME_FRENTE, itensAval, contagemAval, resultadoTexto, paraTela, json, SELECT_CONF };
+module.exports = { ABERTAS, NOME_FRENTE, itensAval, resultadoTexto, paraTela, json, SELECT_CONF };

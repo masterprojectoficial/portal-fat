@@ -2,7 +2,7 @@
    Aberto direto do arquivo (duplo clique) ou sem API, o portal segue no modo local de antes. */
 (function (root) {
   const FAT = (root.FAT = root.FAT || {});
-  const R = { ativo: false, me: null, aprovadoras: [], historico: [], usuarios: [], novaSenha: null };
+  const R = { ativo: false, me: null, historico: [], usuarios: [], novaSenha: null };
 
   async function api(metodo, caminho, corpo) {
     const op = { method: metodo, credentials: 'same-origin', headers: {} };
@@ -24,7 +24,7 @@
       if (r.status === 401) { root.location.href = 'login.html'; return 'login'; }
       if (!r.ok || !(r.headers.get('content-type') || '').includes('json')) return false;
       const j = await r.json();
-      R.ativo = true; R.me = j.usuario; R.aprovadoras = j.aprovadoras || [];
+      R.ativo = true; R.me = j.usuario;
       return true;
     } catch (e) { return false; }
   }
