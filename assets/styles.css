@@ -973,3 +973,5 @@ button.tile:focus-visible, a.tile:focus-visible { outline: 3px solid var(--navy)
 .tb-cc td, .tb-cc th { padding-left: 6px; padding-right: 6px; }
 .tb-cc input[type=text], .tb-cc select { padding-left: 8px; padding-right: 8px; }
 .tile.tval .v { font-size: 20px; white-space: nowrap; }
+.alert.fina { padding-top: 9px; padding-bottom: 9px; }
+.alert.fina b { display: inline; }

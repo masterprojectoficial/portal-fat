@@ -1036,7 +1036,7 @@
       <div class="conf-meio"><ol class="passos4" id="passos-f3">${passos}</ol>
       <div class="vez-faixa ${exec ? '' : 'calma'}" id="vez-f3"><div class="vez-tx"><b>${tit}</b> <span>${det}</span></div>${bar}${bt}${como}</div></div></section>` +
       (r ? `<nav class="etapas abas" role="tablist" aria-label="Assuntos da base consolidada" id="abas-f3">${ABAS_F3.map(([id, nome]) => { const on = id === f3Aba(), n = id === 'exc' ? p.faltam || p.total || null : null; return `<button type="button" role="tab" class="et ${on ? 'on' : ''}" data-action="f3-aba" data-v="${id}" aria-selected="${on}"><b>${esc(nome)}</b>${n != null ? `<span class="bdg ${p.faltam ? '' : 'ok'}">${int(n)}</span>` : ''}</button>`; }).join('')}</nav>` : '') +
-      '<div class="alert warn" id="f3-naosalva"><div><b>Esta base não fica salva.</b>Ela roda só neste navegador, e ninguém mais vê o que você preencher aqui. Fechar ou recarregar a página apaga tudo: baixe o Excel antes de sair.</div></div>';
+      '<div class="alert warn fina" id="f3-naosalva"><div><b>Esta base não fica salva.</b> Fechar ou recarregar a página apaga tudo: baixe o Excel antes de sair.</div></div>';
   }
 
   function vFrente3() {
@@ -1073,12 +1073,26 @@
         ${tile('Valor total', 'R$ ' + int(Math.round(t.valor)), `Automáticas ${brl(t.valorAuto)}<br>Manuais ${brl(t.valorManual)}`, 'soma', 't3 tval')}
         ${tile('Resolvidas pelas regras', pct(t.resolvidas, t.linhas), `${int(t.resolvidas)} linhas`, 'regra', 't4', 'data-action="f3-aba" data-v="regras"')}
       </div>
-      <div class="alert ${bate ? 'ok' : 'bad'}"><div><b>${bate ? 'Totais conferidos.' : 'Os totais não batem.'}</b>Entraram ${int(r.entrada.linhas)} linhas e ${brl(r.entrada.valor)}. Saíram ${int(r.saida.linhas)} linhas e ${brl(r.saida.valor)}. Fora do faturamento (transitória FIES): ${brl(t.naoConsiderado)}.</div></div>
-      ${ig.outroMes || ig.automaticas ? `<div class="alert info"><div><b>Linhas do arquivo de manuais que não entraram.</b>${ig.outroMes ? `${int(ig.outroMes)} de outro mês. ` : ''}${ig.automaticas ? `${int(ig.automaticas)} automáticas, que já vêm da base do mês.` : ''}</div></div>` : ''}
-      <div class="dash">${r.itens.length ? barras('Exceções por motivo <span class="small muted">· clique para abrir a lista</span>', Object.keys(F3.MOTIVOS).map((k) => [F3.MOTIVOS[k], nMot(k), `data-action="f3-ir-exc" data-motivo="${k}"`, k === 'sem_nota' ? 'bad' : 'warn']).filter((x) => x[1]))
-        + barras('Exceções por unidade', [...porUn.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([u, n]) => [f3Unidade(u), n, `data-action="f3-ir-exc" data-unidade="${esc(u)}"`, 'info'])) : ''}
-      <section class="card"><div class="card-head"><h2>Totais por unidade</h2></div>${f3Tabela(r.resumo.unidades, 'Unidade', f3Unidade, true)}
-      <p class="small muted" style="margin-top:8px">Os lançamentos manuais vêm com o código da filial no lugar do nome da unidade, como na planilha.</p></section></div>`;
+      ${ig.outroMes || ig.automaticas ? `<div class="alert info fina"><div><b>Linhas do arquivo de manuais que não entraram:</b> ${[ig.outroMes ? `${int(ig.outroMes)} de outro mês` : '', ig.automaticas ? `${int(ig.automaticas)} automáticas, que já vêm da base do mês` : ''].filter(Boolean).join(' e ')}.</div></div>` : ''}
+      <div class="dash">
+        <section class="card d8"><div class="card-head"><h2>Totais por unidade</h2>${pill(bate ? 'ok' : 'bad', bate ? 'Totais conferidos' : 'Os totais não batem')}</div>${f3Tabela(r.resumo.unidades, 'Unidade', f3Unidade, true)}
+          <p class="small muted" style="margin-top:8px">Entraram ${int(r.entrada.linhas)} linhas e ${brl(r.entrada.valor)}. Saíram ${int(r.saida.linhas)} linhas e ${brl(r.saida.valor)}. Os lançamentos manuais vêm com o código da filial no lugar do nome da unidade.</p></section>
+        <section class="card d4"><div class="card-head"><h2>Classificação das linhas</h2></div>${f3Rosca()}
+          <p class="small muted" style="margin-top:14px">Fora do faturamento (transitória FIES): <b class="mono">${brl(t.naoConsiderado)}</b></p></section>
+        ${r.itens.length ? barras('Exceções por motivo <span class="small muted">· clique para abrir a lista</span>', Object.keys(F3.MOTIVOS).map((k) => [F3.MOTIVOS[k], nMot(k), `data-action="f3-ir-exc" data-motivo="${k}"`, k === 'sem_nota' ? 'bad' : 'warn']).filter((x) => x[1]))
+        + barras('Exceções por unidade <span class="small muted">· clique para abrir a lista</span>', [...porUn.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([u, n]) => [f3Unidade(u), n, `data-action="f3-ir-exc" data-unidade="${esc(u)}"`, 'info'])) : ''}
+      </div>`;
+  }
+  // Rosca das linhas por classificação: as que as regras resolveram e, em cinza, as que estão em exceção.
+  function f3Rosca() {
+    const r = state.f3.res, t = r.resumo.totais, cores = ['#1f6fae', '#d28027', '#7a5ea8', '#0b9484', '#a3211a'], cl = r.resumo.classes;
+    const partes = cl.slice(0, 5).map((g, i) => [g.nome, g.linhas, cores[i]]), resto = cl.slice(5).reduce((a, g) => a + g.linhas, 0);
+    if (resto) partes.push(['Outras', resto, '#5b7083']);
+    partes.push(['Em exceção', t.linhas - t.resolvidas, '#c3cedb']);
+    const K = 2 * Math.PI * 46, vis = partes.filter((x) => x[1]), folga = vis.length > 1 ? 2.5 : 0; let ini = 0;
+    const arcos = vis.map(([n, q, cor]) => { const a = (q / t.linhas) * K, x = `<circle cx="60" cy="60" r="46" fill="none" stroke="${cor}" stroke-width="15" stroke-dasharray="${Math.max(a - folga, 1).toFixed(2)} ${K.toFixed(2)}" stroke-dashoffset="${(-ini).toFixed(2)}"><title>${esc(n)}: ${int(q)} (${pct(q, t.linhas)})</title></circle>`; ini += a; return x; }).join('');
+    return `<div class="rosca"><svg viewBox="0 0 120 120" role="img" aria-label="${pct(t.resolvidas, t.linhas)} das linhas resolvidas pelas regras"><g transform="rotate(-90 60 60)">${arcos}</g><text x="60" y="60" class="rosca-n">${pct(t.resolvidas, t.linhas)}</text><text x="60" y="75" class="rosca-t">resolvidas</text></svg>
+      <ul>${vis.map(([n, q, cor]) => `<li><i style="background:${cor}"></i><span>${esc(n)}</span><b>${int(q)}</b></li>`).join('')}</ul></div>`;
   }
   function f3Tabela(lista, rot, nome, comExc) {
     const T = lista.reduce((a, g) => ({ linhas: a.linhas + g.linhas, valor: a.valor + g.valor, excecoes: a.excecoes + g.excecoes, valorExc: a.valorExc + g.valorExc }), { linhas: 0, valor: 0, excecoes: 0, valorExc: 0 });
