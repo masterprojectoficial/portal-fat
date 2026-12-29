@@ -27,6 +27,7 @@
   const n2 = (n) => fN2.format(n || 0);
   const int = (n) => fInt.format(n || 0);
   const pct = (a, b) => (b ? ((a / b) * 100).toFixed(1).replace('.', ',') + '%' : '-');
+  const pl = (n, um, muitos) => `${int(n)} ${n === 1 ? um : muitos}`;
   const dataBR = FAT.exportar.dataBR;
   const diaMes = (iso) => (iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) : '');
   const agora = () => new Date().toLocaleString('pt-BR');
@@ -51,6 +52,8 @@
     usuarios: { nome: '', email: '', papel: 'ambos' },
     f3: { comp: mesAnterior(), reports: {}, res: null, ajustes: {}, aba: 'visao', filtro: 'todas', motivo: '', origem: '', unidade: '', busca: '', item: '', selec: new Set(), loteClasse: '', sujo: false },
     dens: lerPref('fat.dens') === 'comp' ? 'comp' : 'conf',
+    histFr: { rot: '', ano: '' },
+    passada: null,
     hist: { f: 'todos', frente: '', busca: '', ver: null },
     usrFiltro: { f: 'todos', papel: '', busca: '', ver: '' },
   };
@@ -140,9 +143,34 @@
   async function sincronizar(rota) {
     try {
       if (['inicio', 'frente1', 'frente2'].includes(rota)) { const c = await R.api('GET', 'conferencias?atual=1'); if (!state.f1.nova) aplicarConf('f1', c.f1); if (!state.f2.nova) aplicarConf('f2', c.f2); }
-      if (rota === 'inicio' || rota === 'historico') R.historico = await R.api('GET', 'historico');
+      if (['inicio', 'historico', 'frente1', 'frente2'].includes(rota)) R.historico = await R.api('GET', 'historico');
       if (rota === 'usuarios' && papel() === 'admin') R.usuarios = await R.api('GET', 'usuarios');
     } catch (e) { toast('Não consegui atualizar: ' + e.message); }
+  }
+  // Conferência passada aberta por dentro: ocupa a tela da frente só para leitura e a que estava aberta fica guardada em s.guarda.
+  async function verPassada(x) {
+    const fr = FR_HIST[x.frente], rota = fr === 'f1' ? 'frente1/' + (x.rotina === 'Baixa' ? 'bx' : 'fat') : 'frente2';
+    if (!fr || !x.conferenciaId) return;
+    state.passada = { fr, id: x.conferenciaId };
+    if (location.hash === '#' + rota) await irPara(); else location.hash = '#' + rota;
+  }
+  async function aplicarPassada() {
+    const p = state.passada; state.passada = null;
+    if (!p) return;
+    const s = state[p.fr];
+    if (s.id === p.id) { irAba(p.fr, 'visao'); return; }
+    overlay('Abrindo a conferência...');
+    try {
+      const c = await R.api('GET', 'conferencias?id=' + encodeURIComponent(p.id));
+      if (!c || c.status !== 'aprovado') throw new Error('Essa conferência não está mais disponível para leitura.');
+      const guarda = { ...s };
+      s.reports = {}; s.id = null; s.nova = false; aplicarConf(p.fr, c);
+      s.guarda = guarda; s.vendo = true; irAba(p.fr, 'visao');
+    } catch (e) { toast('Não consegui abrir: ' + e.message); } finally { overlay(null); }
+  }
+  function sairPassada(fr) {
+    const s = state[fr], g = s.guarda; if (!g) return;
+    Object.keys(s).forEach((k) => { delete s[k]; }); Object.assign(s, g);
   }
   async function recarregarUsuarios() {
     try { R.usuarios = await R.api('GET', 'usuarios'); } catch (e) { toast(e.message); }
@@ -155,11 +183,22 @@
     box.querySelector('[data-sair]').addEventListener('click', (e) => { e.preventDefault(); salvarPendentes().finally(R.sair); });
     if (R.me.papel === 'admin') document.getElementById('navUsuarios').classList.remove('hidden');
   }
-  function abrirRemoto(id) {
+  // Relatório de um registro do histórico. O que foi guardado no formato antigo é remontado com os mesmos dados da conferência.
+  async function relatorioDe(x) {
+    if (!R.ativo) { const h = FAT.store.getRelatorio(x.relatorioId); if (!h) throw new Error('Esse relatório não está mais guardado neste navegador.'); return h; }
+    const g = x.relatorioId ? (await R.api('GET', 'relatorios?id=' + encodeURIComponent(x.relatorioId))).html : '';
+    if (g.slice(0, 300).includes('data-rel="2"') || !x.conferenciaId) return g;
+    try {
+      const c = await R.api('GET', 'conferencias?id=' + encodeURIComponent(x.conferenciaId));
+      if (c.status !== 'aprovado') throw new Error('Relatório não disponível.');
+      return gerarRelatorio(c.frente, { res: c.resultado, competencia: c.competencia, fluxo: c.fluxo, decisoes: c.decisoes || {}, aval: c.aval || {} });
+    } catch (e) { if (g) return g; throw e; }
+  }
+  function abrirDoHistorico(x) {
     const w = window.open('', '_blank');
-    R.api('GET', 'relatorios?id=' + encodeURIComponent(id)).then((r) => {
-      const url = URL.createObjectURL(new Blob([r.html], { type: 'text/html;charset=utf-8' }));
-      if (w) w.location.href = url; else FAT.relatorio.abrir(r.html);
+    relatorioDe(x).then((html) => {
+      const url = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
+      if (w) w.location.href = url; else FAT.relatorio.abrir(html);
       setTimeout(() => URL.revokeObjectURL(url), 60000);
     }).catch((e) => { if (w) w.close(); toast(e.message); });
   }
@@ -201,8 +240,19 @@
     document.body.classList.toggle('dens-comp', state.dens === 'comp');
     $main.innerHTML = '<div class="page">' + ROTAS[r]() + '</div>';
     atualizaCrumbs(r);
+    montarRelatorio();
     const b = document.getElementById('badgeFila');
     if (b) { const n = itensFila().filter((q) => q.papel === 'exec' && state[q.k].res).length; b.textContent = n ? String(n) : ''; }
+  }
+  // O relatório final aparece na própria aba, dentro de uma moldura que acompanha a altura dele.
+  function montarRelatorio() {
+    const q = document.getElementById('rel-quadro'); if (!q) return;
+    q.addEventListener('load', () => {
+      const d = q.contentDocument; if (!d || !d.body) return;
+      const mede = () => { q.style.height = Math.ceil(d.body.getBoundingClientRect().height) + 'px'; };
+      mede(); new q.contentWindow.ResizeObserver(mede).observe(d.body);
+    });
+    q.srcdoc = gerarRelatorio(q.dataset.fr).replace('<html ', '<html class="emb" ');
   }
   const CRUMBS = { inicio: ['', 'Painel'], guia: ['Ajuda', 'Como funciona'], frente1: ['Frentes', 'Conferência da Integração'], frente2: ['Frentes', 'Resumo de Tópicos'], frente3: ['Frentes', 'Base Consolidada'], regras: ['Gestão', 'Regras e parâmetros'], historico: ['Gestão', 'Histórico'], usuarios: ['Gestão', 'Usuários'], senha: ['Acesso', 'Trocar senha'] };
   function atualizaCrumbs(r) {
@@ -230,7 +280,7 @@
     const [rota, sub] = (location.hash || '#inicio').slice(1).split('/');
     state.rota = rota || 'inicio';
     if (R.ativo && R.me.trocar_senha) state.rota = 'senha';
-    if (R.ativo) { await salvarPendentes(); await sincronizar(state.rota); }
+    if (R.ativo) { await salvarPendentes(); sairPassada('f1'); sairPassada('f2'); await sincronizar(state.rota); await aplicarPassada(); }
     aplicarSubrota(state.rota, sub);
     document.body.classList.remove('menu-cel');
     render(); $main.focus({ preventScroll: true }); window.scrollTo(0, 0);
@@ -289,7 +339,7 @@
 
   function botaoNova(fr) {
     const s = state[fr];
-    if (!podeExecutar()) return '';
+    if (!podeExecutar() || s.vendo) return '';
     if (s.res) return `<div class="btns"><button type="button" class="btn ghost" data-action="nova-conf" data-fr="${fr}">+ Nova conferência</button></div>`;
     if (!s.res && s.nova) return `<div class="btns"><button type="button" class="btn ghost" data-action="voltar-conf" data-fr="${fr}">Voltar para a última conferência</button></div>`;
     return '';
@@ -297,6 +347,7 @@
   const soExecutora = (inner) => (podeExecutar() ? inner : '<p class="small muted" style="margin-bottom:12px">Seu perfil é de consulta. Quem sobe os relatórios e processa é quem executa.</p>' + roAbre(false) + inner + roFecha(false));
   // Envio dos arquivos: sozinho quando não há conferência; no fim da aba Relatórios ("Arquivos de entrada") quando há.
   function cardUpload(titulo, s, inner, resumo) {
+    if (s.vendo) return `<div class="card" id="sec-arquivos"><div class="card-head"><h2>${esc(titulo)}</h2><span class="small muted">${resumo}</span></div><ul class="files">${Object.values(s.reports).map((r) => `<li class="ok"><span class="ic">✓</span><span><span class="nm">${esc(r.arquivo)}</span><br><span class="small muted">aba "${esc(r.aba)}"</span></span><span class="meta">${int(r.linhas)} linhas</span></li>`).join('')}</ul></div>`;
     const nota = s.res && podeExecutar() ? '<p class="small muted" style="margin-bottom:12px">Para refazer esta conferência, suba os arquivos de novo e processe' + (aberta(s) ? ': as decisões dos itens que continuam são mantidas' : ': começa uma nova, e esta continua no histórico') + '. Para outra rotina ou competência, use "+ Nova conferência" no topo da página.</p>' : '';
     return `<div class="card" id="sec-arquivos"><div class="card-head"><h2>${esc(titulo)}</h2>${s.res ? `<span class="small muted">${resumo}</span>` : ''}</div>${nota}${soExecutora(inner)}</div>`;
   }
@@ -328,7 +379,7 @@
 
   function proxFechamento() {
     const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() + 1);
-    while (d.getDay() === 0 || d.getDay() === 6) d.setDate(d.getDate() + 1);
+    while (d.getDay() === 0 || d.getDay() === 6 || (d.getMonth() === 0 && d.getDate() === 1)) d.setDate(d.getDate() + 1);
     return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
   }
   // Cartão colorido do topo dos painéis. Com atributos vira botão; com href vira link.
@@ -364,6 +415,55 @@
   const ATO = { 'Concluído': 'concluída', Aprovado: 'aprovada', Devolvido: 'devolvida' };
   const concluiu = (x) => ['Concluído', 'Aprovado'].includes(x.status || 'Aprovado');
 
+  // ---------- o que já foi feito ----------
+  const FR_HIST = { 'Conferência da Integração': 'f1', 'Resumo de Tópicos': 'f2' };
+  const MES3 = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+  const mesCurto = (c) => (c ? `${MES3[+c.slice(5, 7) - 1] || c.slice(5, 7)}/${c.slice(2, 4)}` : '');
+  // Cada concluída com a posição dela no histórico (é o que os botões mandam de volta).
+  const feitas = (fr) => historico().map((x, i) => ({ x, i })).filter(({ x }) => concluiu(x) && FR_HIST[x.frente] && (!fr || FR_HIST[x.frente] === fr));
+  const abreDentro = (x) => R.ativo && !!x.conferenciaId;
+  // Quadro dos seis últimos meses: uma linha por rotina, uma coluna por competência.
+  function mapaFeitos() {
+    const f = feitas(), ult = [mesAnterior(), ...f.map(({ x }) => x.competencia || ''), ...['f1', 'f2'].filter((k) => state[k].res).map((k) => state[k].competencia || '')].sort().pop(), meses = [];
+    for (let k = 5; k >= 0; k--) { const d = new Date(Date.UTC(+ult.slice(0, 4), +ult.slice(5, 7) - 1 - k, 1)); meses.push(d.toISOString().slice(0, 7)); }
+    const linhas = [['Faturamento', 'f1', 'Faturamento', 'frente1/fat'], ['Baixas', 'f1', 'Baixa', 'frente1/bx'], ['Resumo de Tópicos', 'f2', '', 'frente2']];
+    const cel = ([nome, fr, rot, rota], c) => {
+      const s = state[fr], l = f.filter(({ x }) => FR_HIST[x.frente] === fr && x.competencia === c && (fr !== 'f1' || (x.rotina === 'Baixa' ? 'Baixa' : 'Faturamento') === rot));
+      const aberto = s.res && aberta(s) && s.competencia === c && (fr !== 'f1' || (rotinaAberta() === 'Baixa' ? 'Baixa' : 'Faturamento') === rot);
+      if (aberto) return `<a class="mf-c and" href="#${rota}"><b>Em conferência</b><small>continuar</small></a>`;
+      if (!l.length) return '<span class="mf-c vazia" aria-label="Não feita">-</span>';
+      const { x, i } = l[0];
+      return `<button type="button" class="mf-c ok" data-action="${abreDentro(x) ? 'hist-dentro' : 'hist-abrir'}" data-i="${i}" title="${esc(`${nome} ${compBR(c)}: ${x.resultado || ''}`)}"><b>✓ ${esc(String(x.em || '').slice(0, 5))}</b><small>${esc(String(x.por || '').split(/\s+/)[0])}${l.length > 1 ? ` · ${l.length} vezes` : ''}</small></button>`;
+    };
+    return `<div class="mf-w"><table class="mf"><thead><tr><th>Rotina</th>${meses.map((c) => `<th>${mesCurto(c)}</th>`).join('')}</tr></thead><tbody>${linhas.map((ln) => `<tr><th scope="row">${esc(ln[0])}</th>${meses.map((c) => `<td>${cel(ln, c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+  }
+  // Os números do resultado gravado ("2.500 operações · 12 pendentes") viram quadrinhos.
+  function numerosDe(txt) {
+    return String(txt || '').split(' · ').map((p) => { const m = p.match(/^([\d.]+)\s+(.*)$/), k = p.match(/^check (.*)$/); return m ? [m[1], m[2]] : k ? [k[1] === 'fechado' ? 'Fechado' : k[1].replace(/ com.*/, ''), k[1] === 'fechado' ? 'check' : 'com diferença no check'] : null; }).filter(Boolean)
+      .map(([n, l]) => `<div><b>${esc(n)}</b><small>${esc(l)}</small></div>`).join('');
+  }
+  // Aba Histórico das Frentes 1 e 2: todas as concluídas, já abertas na tela.
+  function abaHist(fr) {
+    const st = state.histFr, todas = feitas(fr), rotDe = (x) => (x.rotina === 'Baixa' ? 'Baixa' : 'Faturamento');
+    const anos = [...new Set(todas.map(({ x }) => String(x.competencia || '').slice(0, 4)))].sort().reverse(), ano = anos.includes(st.ano) ? st.ano : '';
+    const rot = fr === 'f1' ? st.rot : '', vis = todas.filter(({ x }) => (!rot || rotDe(x) === rot) && (!ano || String(x.competencia).startsWith(ano)));
+    const q = (r) => todas.filter(({ x }) => !r || rotDe(x) === r).length;
+    const chip = (v, t) => `<button type="button" class="chip ${rot === v ? 'on' : ''}" data-action="histfr-rot" data-v="${v}" aria-pressed="${rot === v}">${t} · ${int(q(v))}</button>`;
+    const nomeFr = fr === 'f1' ? 'Conferência da Integração' : 'Resumo de Tópicos', devol = historico().filter((x) => FR_HIST[x.frente] === fr && !concluiu(x)).length;
+    const item = ({ x, i }) => {
+      const atual = R.ativo && x.conferenciaId && x.conferenciaId === state[fr].id, dentro = abreDentro(x), c = x.competencia || '';
+      return `<article class="hc ${atual ? 'atual' : ''}"><div class="hc-mes"><b>${MES3[+c.slice(5, 7) - 1] || ''}</b><span>${esc(c.slice(0, 4))}</span></div>
+        <div class="hc-tx"><h3>${esc(fr === 'f1' ? ROT_NOME(x.rotina) : nomeFr)} ${pill('ok', stHist(x) === 'Aprovado' ? 'Aprovada' : 'Concluída')}${atual ? pill('info', 'Na tela agora') : ''}</h3><p>Por ${esc(x.por)} em ${esc(x.em)}</p>${x.obs ? `<p class="hc-ob">${esc(x.obs)}</p>` : ''}</div>
+        <div class="hc-n">${numerosDe(x.resultado)}</div>
+        <div class="hc-b">${dentro ? `<button type="button" class="btn sm" data-action="hist-dentro" data-i="${i}">Ver a conferência</button>` : ''}${x.relatorioId || dentro ? `<button type="button" class="btn ghost sm" data-action="hist-abrir" data-i="${i}">Abrir relatório</button><button type="button" class="btn ghost sm" data-action="hist-baixar" data-i="${i}">Baixar</button>` : ''}</div></article>`;
+    };
+    return `<div class="card" id="sec-hist"><div class="card-head"><h2>O que já foi feito</h2><span class="small muted">${pl(vis.length, 'conferência concluída', 'conferências concluídas')}</span></div>
+      ${todas.length ? `<div class="hc-f">${fr === 'f1' ? `<div class="chips">${chip('', 'Todas')}${chip('Faturamento', 'Faturamento')}${chip('Baixa', 'Baixas')}</div>` : ''}${anos.length > 1 ? `<label class="fld">Ano<select data-bind="histFr.ano"><option value="">Todos</option>${anos.map((y) => `<option ${ano === y ? 'selected' : ''}>${esc(y)}</option>`).join('')}</select></label>` : ''}</div>` : ''}
+      ${vis.length ? `<div class="hc-l">${vis.map(item).join('')}</div>` : `<div class="empty">${todas.length ? 'Nenhuma conferência neste filtro.' : 'Nenhuma conferência concluída ainda. Quando você concluir a primeira, ela aparece aqui.'}</div>`}
+      ${devol ? `<p class="small muted" style="margin-top:12px">${pl(devol, 'devolução antiga está', 'devoluções antigas estão')} no <a href="#historico">Histórico geral</a>.</p>` : ''}</div>`;
+  }
+  const avisoPassada = (fr) => (state[fr].vendo ? `<div class="alert info" id="vendo-${fr}"><div><b>Você está vendo uma conferência já concluída, de ${esc(compBR(state[fr].competencia))}.</b>É só para leitura. O que estava aberto nesta frente continua guardado.</div><button type="button" class="btn sm" data-action="hist-voltar" data-fr="${fr}" style="margin-left:auto">Voltar</button></div>` : '');
+
   function vInicio() {
     const fila = itensFila(), hist = historico(), exec = podeExecutar();
     const ordem = { exec: 0, fim: 1, bloq: 2 };
@@ -386,9 +486,10 @@
       <div class="dash">
         <section class="card d8"><div class="card-head"><h2>Conferências</h2></div><div class="fila-l">${fila.slice().sort((a, b) => ordem[a.papel] - ordem[b.papel]).map(linha).join('')}</div></section>
         <section class="card d4"><div class="card-head"><h2>Decisões</h2>${tituloF1()}</div>${roscaDecisoes()}</section>
-        <section class="card d8"><div class="card-head"><h2>Pendências por dia</h2>${tituloF1()}</div>${colunasDia()}</section>
+        <section class="card d8"><div class="card-head"><h2>O que já foi feito</h2><span class="small muted">clique num mês para abrir</span></div>${mapaFeitos()}</section>
         <section class="card d4"><div class="card-head"><h2>Atividade recente</h2><a class="btn ghost sm" href="#historico">Ver histórico</a></div>
           ${hist.length ? `<ol class="ativ">${hist.slice(0, 5).map((x) => `<li><span class="pt ${concluiu(x) ? 'ok' : 'bad'}" aria-hidden="true"></span><span><b>${esc(x.frente)} ${esc(compBR(x.competencia))}</b> ${esc(ATO[x.status || 'Aprovado'] || x.status)} por ${esc(x.por)}<small>${esc(x.em)}</small></span></li>`).join('')}</ol>` : '<p class="muted">Nenhuma conferência concluída ainda.</p>'}</section>
+        <section class="card"><div class="card-head"><h2>Pendências por dia</h2>${tituloF1()}</div>${colunasDia()}</section>
       </div>`;
   }
 
@@ -405,23 +506,25 @@
     if (aberta(s)) return f1
       ? ['Na Visão geral, veja onde estão as pendências. O clique numa célula, barra ou coluna abre a lista já filtrada.', 'Na aba "Pendências", registre a decisão de cada operação: Reprocessar, Justificar, Criar regra ou Abrir chamado. Dá para decidir em lote. Tudo é salvo sozinho.', 'Terminou? Clique em "Concluir conferência". O relatório final sai na hora, sem aprovação de outra pessoa.']
       : ['Na Visão geral, confira os indicadores e o consolidado. O clique num valor abre as contas que formam ele.', 'Na aba "Check e exceções", veja o razão x resumo, os alunos e os lançamentos que precisam de análise.', 'Terminou? Clique em "Concluir conferência". O relatório final sai na hora, sem aprovação de outra pessoa.'];
-    return [`Na aba "Relatório final", baixe o relatório em HTML e o Excel${f1 ? '' : ' com uma aba por unidade'}.`, 'O relatório também fica guardado no "Histórico" para qualquer pessoa reabrir.', 'Para conferir outra rotina ou competência, clique em "+ Nova conferência" no topo da página.'];
+    return [`Na aba "Relatório final", baixe o relatório em HTML e o Excel${f1 ? '' : ' com uma aba por unidade'}.`, 'O relatório também fica na aba "Histórico" desta frente para qualquer pessoa reabrir.', 'Para conferir outra rotina ou competência, clique em "+ Nova conferência" no topo da página.'];
   }
 
   // ---------- abas por assunto ----------
-  // Cada frente tem quatro abas fixas; o andamento do trabalho fica no cabeçalho.
+  // Cada frente tem cinco abas fixas; o andamento do trabalho fica no cabeçalho. Sem conferência na tela, só Arquivos e Histórico.
   const ABAS = {
-    f1: [['visao', 'Visão geral'], ['pend', 'Pendências'], ['regras', 'Regras aplicadas'], ['rel', 'Relatório final']],
-    f2: [['visao', 'Visão geral'], ['chk', 'Check e exceções'], ['regras', 'Regras aplicadas'], ['rel', 'Relatório final']],
+    f1: [['visao', 'Visão geral'], ['pend', 'Pendências'], ['regras', 'Regras aplicadas'], ['rel', 'Relatório final'], ['hist', 'Histórico']],
+    f2: [['visao', 'Visão geral'], ['chk', 'Check e exceções'], ['regras', 'Regras aplicadas'], ['rel', 'Relatório final'], ['hist', 'Histórico']],
   };
+  const ABAS_VAZIA = [['arq', 'Arquivos'], ['hist', 'Histórico']];
+  const abasDe = (fr) => (state[fr].res ? ABAS[fr] : ABAS_VAZIA);
   const ALVO_ABA = { 'sec-visao': 'visao', 'sec-cons': 'visao', 'sec-det': 'visao', 'sec-pend': 'pend', 'sec-pre': 'regras', 'sec-just': 'regras', 'sec-regras': 'regras', 'sec-check': 'chk', 'sec-tramite': 'rel', 'sec-final': 'rel', 'sec-reproc': 'rel', 'sec-arquivos': 'rel' };
   const ALVO_SUB = { 'sec-cons': 'cons', 'sec-det': 'det' };
   const abaDoAlvo = (alvo) => ALVO_ABA[alvo] || null;
   const chaveAba = (s) => (s.res ? 'r' : 'x') + s.fluxo.status;
   // Aba de abertura: a área de trabalho enquanto está aberta, o relatório final depois de concluída.
-  const abaAuto = (fr) => (aberta(state[fr]) ? (fr === 'f1' ? 'pend' : 'chk') : 'rel');
+  const abaAuto = (fr) => (!state[fr].res ? 'arq' : aberta(state[fr]) ? (fr === 'f1' ? 'pend' : 'chk') : 'rel');
   // A aba escolhida vale enquanto a conferência não muda de situação; depois volta para a aba da vez.
-  const abaAtual = (fr) => { const s = state[fr]; return s.res && s.aba && s.abaKey === chaveAba(s) && ABAS[fr].some(([id]) => id === s.aba) ? s.aba : abaAuto(fr); };
+  const abaAtual = (fr) => { const s = state[fr]; return s.aba && s.abaKey === chaveAba(s) && abasDe(fr).some(([id]) => id === s.aba) ? s.aba : abaAuto(fr); };
   function irAba(fr, aba, sub) { const s = state[fr]; s.aba = aba; s.abaKey = chaveAba(s); if (sub) s.sub = sub; }
 
   // Quantas pendências da Frente 1 já têm decisão.
@@ -434,7 +537,9 @@
 
   // Linha de apoio de cada aba (o número que importa ali) e a marca: alerta (laranja) ou ok (verde).
   function infoAbas(fr) {
-    const s = state[fr], r = s.res, edita = aberta(s);
+    const s = state[fr], r = s.res, edita = aberta(s), nh = feitas(fr).length;
+    const hist = { t: pl(nh, 'conferência concluída', 'conferências concluídas'), m: '', n: nh || null };
+    if (!r) return { arq: { t: 'suba os arquivos do mês', m: '', n: null }, hist };
     const rel = { t: edita ? 'liberado quando concluir' : 'relatório e Excel liberados', m: edita ? '' : 'ok', n: null };
     if (fr === 'f1') {
       const k = r.kpis, d = progDecisoes();
@@ -442,7 +547,7 @@
         visao: { t: `${int(k.total)} operações · ${int(k.pendentes)} pendentes`, m: '', n: k.pendentes || null },
         pend: { t: d.total ? `${int(d.feitas)} de ${int(d.total)} com decisão` : 'nenhuma pendência', m: !d.faltam ? 'ok' : edita ? 'alerta' : '', n: d.total ? (d.faltam || d.total) : null },
         regras: { t: `${r.semRegra.length ? int(r.semRegra.length) + ' tipo(s) sem regra' : 'todos os tipos com regra'} · ${int(k.justificado)} justificadas`, m: r.semRegra.length ? 'alerta' : '', n: r.semRegra.length || null },
-        rel,
+        rel, hist,
       };
     }
     const difs = difsF2(r), re = (r.realocacoes || []).length, aj = (r.ajustesAplicados || []).length;
@@ -450,12 +555,12 @@
       visao: { t: `${int(r.unidades.length)} unidades · ${int(r.topicos.length)} tópicos`, m: '', n: r.unidades.length },
       chk: { t: difs.length ? `${int(difs.length)} unidade(s) com diferença` : `${int(r.unidades.length)} de ${int(r.unidades.length)} unidades batem`, m: difs.length ? 'alerta' : 'ok', n: difs.length || null },
       regras: { t: re || aj ? `${int(re)} realocação(ões) · ${int(aj)} ajuste(s)` : 'nenhuma aplicada', m: '', n: re + aj || null },
-      rel,
+      rel, hist,
     };
   }
   function abasInner(fr) {
     const atual = abaAtual(fr), info = infoAbas(fr);
-    return ABAS[fr].map(([id, nome]) => {
+    return abasDe(fr).map(([id, nome]) => {
       const i = info[id], on = id === atual;
       return `<button type="button" role="tab" class="et ${on ? 'on' : ''}" data-action="aba" data-fr="${fr}" data-v="${id}" aria-selected="${on}" title="${esc(i.t)}"><b>${esc(nome)}</b>${i.n != null ? `<span class="bdg ${i.m === 'alerta' ? '' : i.m === 'ok' ? 'ok' : 'mute'}">${int(i.n)}</span>` : ''}</button>`;
     }).join('');
@@ -495,11 +600,11 @@
   function cabConf(fr, titulo, texto) {
     const s = state[fr], f1 = fr === 'f1', v = vezInner(fr);
     const kick = `Frente ${f1 ? '1 · ' + ROT_NOME(rotinaAberta()) : '2'} · ${compBR(s.competencia)}`;
-    return `<section class="conf" id="cab-${fr}" aria-label="Andamento da conferência">
+    return avisoPassada(fr) + `<section class="conf" id="cab-${fr}" aria-label="Andamento da conferência">
       <div class="conf-topo"><div><div class="kicker">${esc(kick)}</div><h1>${esc(titulo)}</h1>${texto ? `<p>${texto}</p>` : ''}</div><div class="conf-dir">${s.res ? pillFluxo(s) : pill('mute', 'Aguardando arquivos')}${botaoNova(fr)}</div></div>
       <div class="conf-meio"><ol class="passos4" id="passos-${fr}">${passos4(fr)}</ol>
       <div class="vez-faixa ${v.calma ? 'calma' : ''}" id="vez-${fr}">${v.html}</div></div></section>` +
-      (s.res ? `<nav class="etapas abas" role="tablist" aria-label="Assuntos da conferência" id="abas-${fr}">${abasInner(fr)}</nav>` : '');
+      `<nav class="etapas abas" role="tablist" aria-label="Assuntos da conferência" id="abas-${fr}">${abasInner(fr)}</nav>`;
   }
   // Atualiza os passos, a faixa, as abas e os contadores sem redesenhar a página (mantém rolagem e foco).
   function atualizaAndamento(fr) {
@@ -526,17 +631,18 @@
       `<div class="card"><div class="card-head"><h2>As três etapas</h2></div><ol class="g-etapas">
         ${etapa(1, 'Arquivos', ['Frente 1 (Conferência da Integração): Faturamento no 1º dia útil e Baixas no 4º dia útil. Relatório de Integração do Protheus, Movimentação Contábil do Lyceum e Razão do Protheus.', 'Frente 2 (Resumo de Tópicos): mensal. Razão do Protheus (contas de resultado) e Base de Alunos do BI, que pode ser a exportação direta do BI, sem tratar. O portal usa os ativos (ATIVOS_HOJE), o tipo de aluno e a unidade (Medicina na unidade MED, os demais cursos na EXMED/ODON). A lista de alunos do Lyceum é opcional.', 'Os arquivos são lidos no computador de quem sobe e não vão para o servidor. Só o resultado fica guardado no portal.'])}
         ${etapa(2, 'Conferência', ['Na Frente 1, registre uma decisão para cada pendência: Reprocessar, Justificar, Criar regra ou Abrir chamado. Dá para marcar várias e decidir em lote, e o clique na linha abre o painel da operação.', 'Na Frente 2, confira o check e as exceções. Taxa de matrícula / vestibular e o que zera por RA já ficam separados do que precisa de análise. O clique num valor do resumo abre as contas que formam ele.', 'Precisa de alguém? Marque "Preciso de ajuda" e converse no próprio item.'])}
-        ${etapa(3, 'Relatório final', ['Clique em "Concluir conferência". Dá para concluir com pendências sem decisão: o portal avisa quantas faltam antes.', 'Depois de concluir, as decisões ficam travadas e saem o relatório em HTML e o Excel. Tudo fica no Histórico, com quem concluiu e quando.'])}
+        ${etapa(3, 'Relatório final', ['Clique em "Concluir conferência". Dá para concluir com pendências sem decisão: o portal avisa quantas faltam antes.', 'Depois de concluir, as decisões ficam travadas e saem o relatório em HTML e o Excel. Tudo fica na aba Histórico da frente e no Painel, com quem concluiu e quando.'])}
       </ol></div>
-      <div class="card"><div class="card-head"><h2>As quatro abas de cada frente</h2></div><div class="g-abas">
+      <div class="card"><div class="card-head"><h2>As cinco abas de cada frente</h2></div><div class="g-abas">
         <div><b>Visão geral</b><span>Indicadores, gráficos e o resumo do mês.</span></div>
         <div><b>Pendências ou Check</b><span>A área de trabalho.</span></div>
         <div><b>Regras aplicadas</b><span>O que o portal resolveu sozinho e o que ficou sem regra.</span></div>
-        <div><b>Relatório final</b><span>Concluir, baixar o relatório e o Excel, o trâmite e os arquivos de entrada.</span></div>
+        <div><b>Relatório final</b><span>Concluir, ver o relatório na tela, baixar, o trâmite e os arquivos de entrada.</span></div>
+        <div><b>Histórico</b><span>Tudo o que já foi concluído naquela frente. Dá para abrir por dentro, só para leitura.</span></div>
       </div></div>
       <div class="card"><div class="card-head"><h2>Perfis</h2></div><ul class="g-lista"><li><b>Executa:</b> sobe, confere, conclui, ajusta regras e baixa os resultados.</li><li><b>Só consulta:</b> vê tudo, comenta nos itens e baixa os resultados.</li><li><b>Administradora:</b> faz tudo e cadastra as pessoas.</li></ul></div>
       <div class="card"><div class="card-head"><h2>Dúvidas comuns</h2></div><dl class="g-faq">
-        <dt>A Frente 3 (Base Consolidada) segue o mesmo fluxo?</dt><dd>Quase. Ela lê a base do mês, preenche as colunas e mostra as exceções, mas nesta primeira versão roda só no navegador: não fica salva, não tem "Concluir" e não entra no Histórico. Baixe o Excel antes de sair.</dd>
+        <dt>A Frente 3 (Base Consolidada) segue o mesmo fluxo?</dt><dd>Quase. Ela lê a base do mês, preenche as colunas e mostra as exceções, mas nesta primeira versão roda só no navegador: não fica salva, não tem "Concluir", e a aba Histórico mostra só os Excel baixados naquele computador. Baixe o Excel antes de sair.</dd>
         <dt>Esqueci a senha ou fui bloqueada.</dt><dd>Depois de 5 senhas erradas o acesso fica bloqueado por 15 minutos. A administradora pode gerar uma nova senha temporária na tela "Usuários".</dd>
         <dt>A tela não mostra o que a outra pessoa acabou de fazer.</dt><dd>Clique em "Atualizar" no Painel ou troque de página no menu: o portal busca a situação mais recente.</dd>
         <dt>Preciso corrigir algo depois de concluir.</dt><dd>Suba os relatórios de novo e processe: começa uma conferência nova. A concluída continua no histórico.</dd>
@@ -572,6 +678,7 @@
         ${pronto ? '' : '<span class="small muted">Suba os 3 relatórios para liberar o processamento.</span>'}
       </div>`;
     const resumoArq = `${F1_ARQS.filter(([t]) => s.reports[t]).length} relatórios · ${s.rotina === 'Baixa' ? 'Baixas' : 'Faturamento'} · ${compBR(s.competencia)}${s.conf ? ' · processado por ' + esc(s.conf.criado_por) + ' em ' + esc(s.conf.criado_em) : ''}`;
+    if (abaAtual('f1') === 'hist') return html + abaHist('f1');
     if (!s.res) return html + cardUpload('Relatórios do dia', s, upInner, resumoArq);
     const r = s.res, k = r.kpis, aba = abaAtual('f1');
     html += avisoRotina();
@@ -612,7 +719,7 @@
     }
 
     // Relatório final: concluir ou baixar, a lista de reprocessamento, o trâmite e os arquivos de entrada.
-    return html + `<div class="dash"><div class="d8">${cardFinal('f1', [['f1-export', 'Conferência completa (Excel)']])}${cardReprocessar(r)}</div><div class="d4">${tramiteLinha('f1')}</div></div>` + cardUpload('Arquivos de entrada', s, upInner, resumoArq);
+    return html + `<div class="dash"><div class="d8">${cardFinal('f1', [['f1-export', 'Conferência completa (Excel)']])}${aberta(s) ? cardReprocessar(r) : ''}</div><div class="d4">${tramiteLinha('f1')}</div></div>${quadroRel('f1')}${aberta(s) ? '' : cardReprocessar(r)}` + cardUpload('Arquivos de entrada', s, upInner, resumoArq);
   }
 
   // A Frente 1 guarda uma conferência por vez. Pedir a outra rotina no menu nunca descarta a aberta.
@@ -767,8 +874,7 @@
 
   // ---------- itens da conferência ----------
   // As chaves servem para a conversa e para o aval das conferências antigas: pendências e justificadas (Frente 1), unidades do resumo (Frente 2).
-  function itensAval(fr) {
-    const s = state[fr];
+  function itensAval(fr, s = state[fr]) {
     if (!s.res) return [];
     if (fr === 'f1') {
       const S = FAT.conferencia.STATUS;
@@ -826,13 +932,14 @@
     if (aberta(s)) itens.push('<li class="tl-agora"><span class="tl-pt" aria-hidden="true"></span><div><b>Em conferência</b></div></li>');
     return `<div class="card" id="sec-tramite"><div class="card-head"><h2>Trâmite</h2></div><ol class="tl">${itens.join('')}</ol></div>`;
   }
+  const quadroRel = (fr) => (aberta(state[fr]) ? '' : `<iframe class="rel-quadro" id="rel-quadro" data-fr="${fr}" title="Relatório final"></iframe>`);
   // Aba Relatório final: concluir enquanto está aberta, baixar depois.
   function cardFinal(fr, acoesExcel) {
     const s = state[fr], ok = !aberta(s), exec = podeExecutar(), d = fr === 'f1' ? progDecisoes() : null, df = fr === 'f2' ? difsF2(s.res).length : 0, f = fimDe(s.fluxo);
     if (ok) return `<div class="card final" id="sec-final"><div class="card-head"><h2>Relatório final</h2>${pill('ok', 'Liberado')}</div>
       <div class="alert ok"><div><b>Concluída por ${esc(f.por)} em ${esc(f.em)}.</b>${esc(f.obs || f.parecer || 'Sem observações.')}</div></div>
-      <p class="muted" style="margin-bottom:14px">O relatório em HTML abre em qualquer navegador e pode ser impresso ou salvo em PDF. O Excel traz a base completa.</p>
-      <div class="btns"><button class="btn p" data-action="fluxo-abrir" data-fr="${fr}">Abrir relatório</button><button class="btn ghost" data-action="fluxo-relatorio" data-fr="${fr}">Baixar relatório final (HTML)</button>${acoesExcel.map(([a, t]) => `<button class="btn ghost" data-action="${a}">${esc(t)}</button>`).join('')}</div></div>`;
+      <p class="muted" style="margin-bottom:14px">O relatório está logo abaixo. Dá para abrir em tela cheia, baixar, imprimir ou salvar em PDF. O Excel traz a base completa.</p>
+      <div class="btns"><button class="btn p" data-action="fluxo-abrir" data-fr="${fr}">Abrir em tela cheia</button><button class="btn ghost" data-action="fluxo-relatorio" data-fr="${fr}">Baixar relatório final (HTML)</button>${acoesExcel.map(([a, t]) => `<button class="btn ghost" data-action="${a}">${esc(t)}</button>`).join('')}</div></div>`;
     return `<div class="card" id="sec-final"><div class="card-head"><h2>Concluir a conferência</h2>${pill('info', 'Em conferência')}</div>
       <p class="muted" style="margin-bottom:14px">Ao concluir, o relatório final e o Excel saem na hora, a conferência vai para o histórico no seu nome e as decisões ficam travadas.</p>
       ${d && d.faltam ? `<div class="alert warn"><div><b>${int(d.faltam)} de ${int(d.total)} pendência(s) ainda sem decisão.</b>Dá para concluir assim mesmo: elas saem no relatório como "Sem decisão".</div><button type="button" class="btn ghost sm" data-action="f1-ver-sem-dec" style="margin-left:auto">Ver as que faltam</button></div>` : ''}
@@ -858,13 +965,14 @@
       <div class="btns" style="margin-top:16px"><button class="btn" data-action="f2-processar" ${pronto ? '' : 'disabled'}>Gerar resumo</button>
       ${Object.keys(s.reports).length ? '<button class="btn ghost" data-action="f2-limpar">Limpar arquivos</button>' : ''}</div>`;
     const resumoArq = `${F2_ARQS.filter(([t]) => s.reports[t]).length} bases · ${compBR(s.competencia)}${s.conf ? ' · processado por ' + esc(s.conf.criado_por) + ' em ' + esc(s.conf.criado_em) : ''}`;
+    if (abaAtual('f2') === 'hist') return html + abaHist('f2');
     if (!s.res) return html + cardUpload('Bases do mês', s, upInner, resumoArq);
     FAT.resumo.completar(s.res);
     const r = s.res, T = FAT.resumo.T, tg = r.totalGeral, aba = abaAtual('f2');
     const difs = difsF2(r);
     const ex = r.excecoes;
 
-    if (aba === 'rel') return html + `<div class="dash"><div class="d8">${cardFinal('f2', [['f2-export', 'Resumo completo (Excel)']])}</div><div class="d4">${tramiteLinha('f2')}</div></div>` + cardUpload('Arquivos de entrada · bases do mês', s, upInner, resumoArq);
+    if (aba === 'rel') return html + `<div class="dash"><div class="d8">${cardFinal('f2', [['f2-export', 'Resumo completo (Excel)']])}</div><div class="d4">${tramiteLinha('f2')}</div></div>${quadroRel('f2')}` + cardUpload('Arquivos de entrada · bases do mês', s, upInner, resumoArq);
     if (aba === 'regras') return html + cardRegrasAplicadas(r);
 
     // Check e exceções: a área de trabalho da Frente 2.
@@ -970,10 +1078,11 @@
   // A base roda e fica só no navegador: nada desta frente é gravado no portal nesta versão.
   const F3 = FAT.consolidada;
   const F3_ARQS = [['mes', 'Base do mês (Fat_ctb)'], ['manuais', 'Lançamentos manuais do mês', true]];
-  const ABAS_F3 = [['visao', 'Visão geral'], ['exc', 'Exceções'], ['regras', 'Regras aplicadas'], ['rel', 'Relatório final']];
+  const ABAS_F3 = [['visao', 'Visão geral'], ['exc', 'Exceções'], ['regras', 'Regras aplicadas'], ['rel', 'Relatório final'], ['hist', 'Histórico']];
   const f3Falta = (it) => F3.faltaNoItem(it, state.f3.ajustes[it.id]);
   const f3Prog = () => { const l = state.f3.res ? state.f3.res.itens : [], feitas = l.filter((it) => !f3Falta(it).length).length; return { feitas, total: l.length, faltam: l.length - feitas }; };
-  const f3Aba = () => (ABAS_F3.some(([id]) => id === state.f3.aba) ? state.f3.aba : 'visao');
+  const f3Abas = () => (state.f3.res ? ABAS_F3 : ABAS_VAZIA);
+  const f3Aba = () => (f3Abas().some(([id]) => id === state.f3.aba) ? state.f3.aba : f3Abas()[0][0]);
   const f3Unidade = (u) => (config.filiais[u] ? nomeFilial(u) : u || '(sem unidade)');
   const f3Motivos = (it) => Object.keys(it.motivos).map((k) => pill(k === 'sem_nota' ? 'bad' : 'warn', F3.MOTIVOS[k])).join(' ');
   function f3Resposta(it) {
@@ -1035,7 +1144,7 @@
       <div class="conf-topo"><div><div class="kicker">Frente 3 · ${esc(compBR(r ? r.competencia : s.comp))}</div><h1>Base Consolidada de Faturamento</h1><p>Junta a base do mês e os lançamentos manuais, com a conta contábil, a nota e a classificação de cada linha.</p></div><div class="conf-dir">${r ? pill('info', 'Em conferência') : pill('mute', 'Aguardando arquivos')}</div></div>
       <div class="conf-meio"><ol class="passos4" id="passos-f3">${passos}</ol>
       <div class="vez-faixa ${exec ? '' : 'calma'}" id="vez-f3"><div class="vez-tx"><b>${tit}</b> <span>${det}</span></div>${bar}${bt}${como}</div></div></section>` +
-      (r ? `<nav class="etapas abas" role="tablist" aria-label="Assuntos da base consolidada" id="abas-f3">${ABAS_F3.map(([id, nome]) => { const on = id === f3Aba(), n = id === 'exc' ? p.faltam || p.total || null : null; return `<button type="button" role="tab" class="et ${on ? 'on' : ''}" data-action="f3-aba" data-v="${id}" aria-selected="${on}"><b>${esc(nome)}</b>${n != null ? `<span class="bdg ${p.faltam ? '' : 'ok'}">${int(n)}</span>` : ''}</button>`; }).join('')}</nav>` : '') +
+      `<nav class="etapas abas" role="tablist" aria-label="Assuntos da base consolidada" id="abas-f3">${f3Abas().map(([id, nome]) => { const on = id === f3Aba(), n = id === 'exc' ? p.faltam || p.total || null : id === 'hist' ? FAT.store.getBases().length || null : null; return `<button type="button" role="tab" class="et ${on ? 'on' : ''}" data-action="f3-aba" data-v="${id}" aria-selected="${on}"><b>${esc(nome)}</b>${n != null ? `<span class="bdg ${id === 'hist' ? 'mute' : p.faltam ? '' : 'ok'}">${int(n)}</span>` : ''}</button>`; }).join('')}</nav>` +
       '<div class="alert warn fina" id="f3-naosalva"><div><b>Esta base não fica salva.</b> Fechar ou recarregar a página apaga tudo: baixe o Excel antes de sair.</div></div>';
   }
 
@@ -1051,6 +1160,7 @@
       ${Object.keys(s.reports).length ? '<button class="btn ghost" data-action="f3-limpar">Limpar tudo</button>' : ''}${s.reports.mes ? '' : '<span class="small muted">Suba a base do mês para liberar o processamento.</span>'}</div>`;
     const upload = (tit) => `<div class="card" id="sec-arquivos"><div class="card-head"><h2>${tit}</h2></div>${soExecutora(up)}</div>`;
     const html = f3Cab();
+    if (aba === 'hist') return html + f3Hist();
     if (!r) return html + upload('Arquivos do mês');
     if (aba === 'exc') { const pn = f3Painel(); return html + `<div class="duo ${pn ? 'com-op' : ''}">${f3CardExc()}${pn}</div>${f3Resolvidas()}`; }
     if (aba === 'regras') return html + f3Regras();
@@ -1058,6 +1168,15 @@
       <p class="muted" style="margin-bottom:14px">Sai no layout da aba "Rel de Faturamento", com ${int(r.linhas.length)} linhas e as suas respostas aplicadas. Traz também uma aba com as exceções e outra com os totais. O que ainda não foi resolvido aparece como "${F3.CONFERIR}".</p>
       <div class="btns"><button class="btn" data-action="f3-exportar">Baixar o Excel</button><span class="small muted">Leva alguns segundos para montar.</span></div></div>` + upload('Arquivos de entrada');
     return html + f3Visao();
+  }
+
+  // A base não vai para o servidor (tem dado de aluno). Fica só o registro de cada Excel baixado, com totais, neste navegador.
+  function f3Hist() {
+    const l = FAT.store.getBases();
+    return `<div class="card" id="sec-hist"><div class="card-head"><h2>Bases já baixadas</h2><span class="small muted">só neste navegador</span></div>
+      <div class="alert info fina"><div><b>A base em si não fica guardada no portal</b>, porque traz dados de alunos. Aqui fica o registro de cada Excel baixado neste computador, com os totais.</div></div>
+      ${l.length ? `<div class="hc-l">${l.map((x) => `<article class="hc"><div class="hc-mes"><b>${MES3[+x.competencia.slice(5, 7) - 1] || ''}</b><span>${esc(x.competencia.slice(0, 4))}</span></div><div class="hc-tx"><h3>Base Consolidada ${x.faltam ? pill('warn', 'Prévia') : pill('ok', 'Completa')}</h3><p>${x.por ? `Baixada por ${esc(x.por)}` : 'Baixada'} em ${esc(x.em)}</p></div>
+        <div class="hc-n"><div><b>${int(x.linhas)}</b><small>linhas</small></div><div><b>${brl(x.valor)}</b><small>valor total</small></div><div><b>${int(x.total - x.faltam)} de ${int(x.total)}</b><small>exceções resolvidas</small></div></div></article>`).join('')}</div>` : '<div class="empty">Nenhum Excel baixado ainda neste navegador.</div>'}</div>`;
   }
 
   function f3Visao() {
@@ -1229,7 +1348,7 @@
     const s = state.f3, p = f3Prog(); if (!s.res) return;
     if (p.faltam && !confirm(`${int(p.faltam)} de ${int(p.total)} exceções ainda sem resposta. Elas saem como "${F3.CONFERIR}" no Excel.\n\nBaixar o Excel assim mesmo?`)) return;
     overlay('Montando o Excel... pode levar alguns segundos.'); await pausa();
-    try { FAT.exportar.consolidada(s.res, s.ajustes); s.sujo = false; } catch (e) { console.error(e); toast('Não consegui montar o Excel: ' + e.message); }
+    try { FAT.exportar.consolidada(s.res, s.ajustes); s.sujo = false; FAT.store.addBase({ em: agora().replace(',', '').slice(0, 16), por: R.ativo ? R.me.nome : '', competencia: s.res.competencia, linhas: s.res.resumo.totais.linhas, valor: s.res.resumo.totais.valor, total: p.total, faltam: p.faltam }); } catch (e) { console.error(e); toast('Não consegui montar o Excel: ' + e.message); }
     overlay(null);
   }
   // Depois de uma resposta: redesenha no próximo instante, para não engolir o clique que tirou o foco do campo, e devolve o foco.
@@ -1487,11 +1606,11 @@
       <div class="filtros"><label class="fld">Frente<select data-bind="hist.frente"><option value="">Todas</option>${frentes.map((f) => `<option ${st.frente === f ? 'selected' : ''}>${esc(f)}</option>`).join('')}</select></label>
         <label class="fld grow">Buscar<input type="search" data-bind="hist.busca" value="${esc(st.busca)}" placeholder="Responsável, observação, competência..."></label><span class="conta">${int(vis.length)} de ${int(h.length)} registros</span></div>
       <div class="card flush"><div class="tbl-wrap bare"><table><thead><tr><th>Data</th><th>Situação</th><th>Frente</th><th>Rotina</th><th>Competência</th><th>Responsável</th><th>Resultado</th><th>Relatório</th></tr></thead><tbody>
-      ${vis.map(({ x, i }) => `<tr class="clic ${st.ver === i ? 'op-on' : ''}" data-action="hist-ver" data-i="${i}"><td>${esc(x.em)}</td><td>${pill(concluiu(x) ? 'ok' : 'bad', stHist(x))}</td><td>${esc(x.frente)}</td><td>${esc(x.rotina || '-')}</td><td>${esc(compBR(x.competencia))}</td><td>${esc(x.por)}</td><td class="small">${esc(x.resultado)}</td><td>${x.relatorioId ? `<button class="btn ghost sm" data-action="hist-abrir" data-id="${esc(x.relatorioId)}">Abrir</button>` : '-'}</td></tr>`).join('') || '<tr><td colspan="8"><div class="empty">Nenhum registro neste filtro.</div></td></tr>'}
+      ${vis.map(({ x, i }) => `<tr class="clic ${st.ver === i ? 'op-on' : ''}" data-action="hist-ver" data-i="${i}"><td>${esc(x.em)}</td><td>${pill(concluiu(x) ? 'ok' : 'bad', stHist(x))}</td><td>${esc(x.frente)}</td><td>${esc(x.rotina || '-')}</td><td>${esc(compBR(x.competencia))}</td><td>${esc(x.por)}</td><td class="small">${esc(x.resultado)}</td><td>${x.relatorioId ? `<button class="btn ghost sm" data-action="hist-abrir" data-i="${i}">Abrir</button>` : '-'}</td></tr>`).join('') || '<tr><td colspan="8"><div class="empty">Nenhum registro neste filtro.</div></td></tr>'}
       </tbody></table></div></div>` +
       (sel ? painel('hist-dw', `${sel.frente} · ${compBR(sel.competencia)}`, esc(stHist(sel) + ' por ' + sel.por + ' em ' + sel.em),
         dl([['Situação', stHist(sel)], ['Frente', sel.frente], ['Rotina', sel.rotina || '-'], ['Competência', compBR(sel.competencia)], ['Responsável', sel.por], ['Data', sel.em], ['Resultado', sel.resultado], ['Observação', sel.obs || 'Sem observações', stHist(sel) === 'Devolvido']]),
-        sel.relatorioId ? `<button class="btn sm" data-action="hist-abrir" data-id="${esc(sel.relatorioId)}">Abrir relatório final</button>` : '<span class="small muted">Sem relatório guardado para este registro.</span>', 'hist-fechar') : '');
+        sel.relatorioId ? `${abreDentro(sel) && concluiu(sel) ? `<button class="btn sm" data-action="hist-dentro" data-i="${st.ver}">Ver a conferência</button>` : ''}<button class="btn ghost sm" data-action="hist-abrir" data-i="${st.ver}">Abrir relatório final</button>` : '<span class="small muted">Sem relatório guardado para este registro.</span>', 'hist-fechar') : '');
   }
 
   // ======================================================== USUÁRIOS (admin)
@@ -1610,9 +1729,8 @@
     const difs = s.res.unidades.filter((u) => Math.abs(u.check.difFaturamento) > 0.05 || u.check.difAlunos !== 0).length;
     return `${s.res.unidades.length} unidades · ${int(s.res.totalGeral.qtd)} alunos · check ${difs ? difs + ' com diferença' : 'fechado'}`;
   }
-  function gerarRelatorio(fr) {
-    const s = state[fr];
-    const ctx = { competencia: s.competencia, fluxo: s.fluxo, decisoes: s.decisoes, aval: s.aval, avalItens: itensAval(fr), config };
+  function gerarRelatorio(fr, s = state[fr]) {
+    const ctx = { competencia: s.competencia, fluxo: s.fluxo, decisoes: s.decisoes, aval: s.aval, avalItens: itensAval(fr, s), config };
     return fr === 'f1' ? FAT.relatorio.conferencia(s.res, ctx) : FAT.relatorio.resumo(FAT.resumo.completar(s.res), ctx);
   }
   const nomeRelatorio = (fr) => (fr === 'f1' ? `Relatorio_Conferencia_${state.f1.rotina}_${state.f1.competencia}.html` : `Relatorio_Resumo_de_Topicos_${state.f2.competencia}.html`);
@@ -1778,7 +1896,11 @@
       case 'fluxo-previa': FAT.relatorio.abrir(gerarRelatorio(el.dataset.fr).replace('<body>', '<body><div style="background:#fdf3e2;color:#9a5b06;text-align:center;padding:8px;font:600 13px Segoe UI,sans-serif">PRÉVIA · conferência ainda não concluída</div>')); break;
       case 'fluxo-relatorio': FAT.relatorio.baixar(gerarRelatorio(el.dataset.fr), nomeRelatorio(el.dataset.fr)); break;
       case 'fluxo-abrir': FAT.relatorio.abrir(gerarRelatorio(el.dataset.fr)); break;
-      case 'hist-abrir': if (R.ativo) { abrirRemoto(el.dataset.id); break; } { const h = FAT.store.getRelatorio(el.dataset.id); if (h) FAT.relatorio.abrir(h); else toast('Esse relatório não está mais guardado neste navegador.'); break; }
+      case 'hist-abrir': abrirDoHistorico(historico()[+el.dataset.i]); break;
+      case 'hist-baixar': { const x = historico()[+el.dataset.i]; relatorioDe(x).then((h) => FAT.relatorio.baixar(h, x.arquivo || `Relatorio_${x.competencia}.html`)).catch((e) => toast(e.message)); break; }
+      case 'hist-dentro': verPassada(historico()[+el.dataset.i]); break;
+      case 'hist-voltar': { const fr = el.dataset.fr; sairPassada(fr); irAba(fr, 'hist'); render(); window.scrollTo(0, 0); break; }
+      case 'histfr-rot': state.histFr.rot = el.dataset.v; render(); break;
       case 'f1-export': FAT.exportar.conferencia(f1.res, { competencia: f1.competencia, validadoPor: fimDe(f1.fluxo).por, validadoEm: fimDe(f1.fluxo).em, observacao: fimDe(f1.fluxo).obs || fimDe(f1.fluxo).parecer, aval: f1.aval, avalItens: itensAval('f1') }, f1.decisoes); break;
       case 'f1-export-rep': FAT.exportar.reprocessamento(f1.res, { competencia: f1.competencia }); break;
       case 'f2-usar-razao': f2.reports.razao = f1.reports.razao; render(); break;

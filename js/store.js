@@ -29,5 +29,10 @@
   function getRelatorio(id) { const r = (ler(K_REL) || []).find((x) => x.id === id); return r ? r.html : null; }
   function limparRelatorios() { gravar(K_REL, []); }
 
-  FAT.store = { getConfig, setConfig, resetConfig, getHistorico, addHistorico, limparHistorico, salvarRelatorio, getRelatorio, limparRelatorios, clone };
+  // Frente 3: registro dos Excel baixados (só totais, nenhum dado de aluno).
+  const K_BASE = 'portalFat.bases.v1';
+  function getBases() { return ler(K_BASE) || []; }
+  function addBase(x) { gravar(K_BASE, [x, ...getBases()].slice(0, 60)); }
+
+  FAT.store = { getConfig, setConfig, resetConfig, getHistorico, addHistorico, limparHistorico, salvarRelatorio, getRelatorio, limparRelatorios, getBases, addBase, clone };
 })(typeof window !== 'undefined' ? window : globalThis);

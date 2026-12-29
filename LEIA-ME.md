@@ -17,7 +17,14 @@ A lista de reprocessamento pode ser baixada a qualquer momento. A "Prévia do re
 
 ## Painel
 
-A tela inicial mostra o que há para fazer, as conferências com a situação de cada uma, as decisões e as pendências por dia da Frente 1 e a atividade recente. O número ao lado de "Painel" no menu conta as conferências abertas.
+A tela inicial mostra o que há para fazer, as conferências com a situação de cada uma, as decisões e as pendências por dia da Frente 1, a atividade recente e o quadro "O que já foi feito", com os seis últimos meses de cada rotina. O clique num mês abre a conferência. O número ao lado de "Painel" no menu conta as conferências abertas.
+
+## Histórico em cada frente e relatório final (versão 2.4)
+
+- Cada frente tem a aba **Histórico**, com tudo o que foi concluído nela. "Ver a conferência" abre a passada por dentro, só para leitura, sem mexer na que está em aberto.
+- O **relatório final** aparece na própria aba e também abre em tela cheia, baixa em HTML e imprime em PDF. Começa pelo resultado em uma frase e deixa as listas longas recolhidas em "Detalhes".
+- Relatórios guardados em versões anteriores são remontados no formato novo com os dados gravados da conferência. O arquivo original continua no banco.
+- Na Frente 3 a base não é gravada: a aba mostra só o registro dos Excel baixados naquele navegador, com os totais.
 
 ## Perfis (versão compartilhada)
 
